@@ -4219,6 +4219,80 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
 
   return (
     <div className="rise">
+      <section className="panel panel-systems oddset-cards-top">
+        <h2>Korttips · rött &amp; gula</h2>
+        <p className="panel-lead">
+          Snabb lista att spela på Oddset – detaljer längre ner.
+        </p>
+        <div className="oddset-cards-columns">
+          <div className="oddset-cards-col">
+            <h3>Rött kort · Ja ({picksRed.length})</h3>
+            {picksRed.length === 0 ? (
+              <p className="panel-lead">Inga tips just nu.</p>
+            ) : (
+              <ol className="oddset-cards-list">
+                {picksRed.map((c) => {
+                  const tr = trackedByKey.get(oddsetTrackKey(c));
+                  const outcome = tr?.outcome;
+                  return (
+                    <li key={oddsetTrackKey(c)}>
+                      <span className="oddset-cards-match">
+                        {c.home} – {c.away}
+                      </span>
+                      <span className="oddset-cards-meta">
+                        Ja @ {fmtOdds(c.odds)}
+                        {outcome === "won" || outcome === "lost" ? (
+                          <span
+                            className={`oddset-result-badge ${
+                              outcome === "won" ? "won" : "lost"
+                            }`}
+                          >
+                            {outcome === "won" ? "Rätt" : "Fel"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+          <div className="oddset-cards-col">
+            <h3>Antal gula kort · Över ({picksYellow.length})</h3>
+            {picksYellow.length === 0 ? (
+              <p className="panel-lead">Inga tips just nu.</p>
+            ) : (
+              <ol className="oddset-cards-list">
+                {picksYellow.map((c) => {
+                  const tr = trackedByKey.get(oddsetTrackKey(c));
+                  const outcome = tr?.outcome;
+                  return (
+                    <li key={oddsetTrackKey(c)}>
+                      <span className="oddset-cards-match">
+                        {c.home} – {c.away}
+                      </span>
+                      <span className="oddset-cards-meta">
+                        Ö{String(c.line ?? "?").replace(".", ",")} @{" "}
+                        {fmtOdds(c.odds)}
+                        {outcome === "won" || outcome === "lost" ? (
+                          <span
+                            className={`oddset-result-badge ${
+                              outcome === "won" ? "won" : "lost"
+                            }`}
+                          >
+                            {outcome === "won" ? "Rätt" : "Fel"}
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
+        </div>
+      </section>
+
       <section className="panel">
         <h2>Öppna Oddset nu · {tip.playDateLabel}</h2>
         <p className="panel-lead">
