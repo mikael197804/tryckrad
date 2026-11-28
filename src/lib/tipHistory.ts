@@ -164,11 +164,11 @@ async function fetchJson(url: string): Promise<unknown> {
 }
 
 type DrawEventResult = {
-  outcome: Outcome;
+  outcome: Outcome | null;
   homeGoals: number | null;
   awayGoals: number | null;
-  /** ft = Fulltime / result-API, live = bara Current (ej settla som won/lost) */
-  status: "ft" | "live";
+  /** ft / lottery = klart, live = Current utan slutsignal */
+  status: "ft" | "live" | "lottery";
 };
 
 async function fetchDrawResults(
@@ -189,6 +189,7 @@ async function fetchDrawResults(
           drawState?: string;
           drawEvents?: Array<{
             eventNumber: number;
+            eventComment?: string | null;
             match?: {
               result?: Array<{
                 home?: string;
@@ -238,10 +239,23 @@ async function fetchDrawResults(
       });
     }
 
-    // Draw-events: Fulltime = facit. Current utan FT = live (visa, settla ej).
-    // Skriv inte över result-API:s mål (spelarspecialer).
+    // Draw-events: Fulltime = facit. Current utan FT = live. Lottad = fast målantal.
     for (const ev of draw.drawEvents || []) {
       if (playerEvents.has(ev.eventNumber)) continue;
+      const comment = String(ev.eventComment || "");
+      const lotto = comment.match(/lottad\s+till\s+(\d+)\s*mål/i);
+      if (lotto) {
+        const total = Number(lotto[1]);
+        if (Number.isFinite(total)) {
+          map.set(ev.eventNumber, {
+            outcome: null,
+            homeGoals: total,
+            awayGoals: 0,
+            status: "lottery",
+          });
+          continue;
+        }
+      }
       const rows = ev.match?.result || [];
       const ft = rows.find((r) => r.sportEventResultType === "Fulltime");
       const cur = rows.find((r) => r.sportEventResultType === "Current");
@@ -252,12 +266,12 @@ async function fetchDrawResults(
       if (!Number.isFinite(h) || !Number.isFinite(a)) continue;
       const outcome: Outcome = h > a ? "1" : h < a ? "2" : "X";
       const prev = map.get(ev.eventNumber);
-      if (prev?.status === "ft") {
+      if (prev?.status === "ft" || prev?.status === "lottery") {
         map.set(ev.eventNumber, {
-          outcome: prev.outcome,
+          outcome: prev.outcome ?? outcome,
           homeGoals: prev.homeGoals ?? h,
           awayGoals: prev.awayGoals ?? a,
-          status: "ft",
+          status: prev.status,
         });
         continue;
       }
@@ -277,6 +291,31 @@ async function fetchDrawResults(
     // ignore
   }
   return map;
+}
+
+/** Måltipset: de 8 målrikaste (bortamål, sedan lägst nr vid lika). */
+function maltipsetTop8FromResults(
+  results: Map<number, DrawEventResult>
+): { top8: Set<number>; allFinal: boolean; anyLive: boolean } {
+  const rows: Array<{ n: number; total: number; away: number; final: boolean }> =
+    [];
+  let anyLive = false;
+  for (const [n, res] of results) {
+    if (res.homeGoals == null || res.awayGoals == null) continue;
+    if (res.status === "live") anyLive = true;
+    rows.push({
+      n,
+      total: res.homeGoals + res.awayGoals,
+      away: res.awayGoals,
+      final: res.status === "ft" || res.status === "lottery",
+    });
+  }
+  rows.sort((a, b) => b.total - a.total || b.away - a.away || a.n - b.n);
+  return {
+    top8: new Set(rows.slice(0, 8).map((r) => r.n)),
+    allFinal: rows.length > 0 && rows.every((r) => r.final) && !anyLive,
+    anyLive,
+  };
 }
 
 /** Spelarspecial (t.ex. Stenberg–Kaprizov) finns inte på Flashscore. */
@@ -530,10 +569,10 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
       p.product === "europatipset" ||
       p.product === "maltipset";
 
-    async function loadPoolResult(
+    async function loadPoolMap(
       pick: HistoryPick
-    ): Promise<DrawEventResult | undefined> {
-      if (pick.drawNumber == null || pick.eventNumber == null) return undefined;
+    ): Promise<Map<number, DrawEventResult> | null> {
+      if (pick.drawNumber == null) return null;
       const cacheKey = `${pick.apiSlug || pick.product}:${pick.drawNumber}`;
       if (!resultsCache.has(cacheKey)) {
         resultsCache.set(
@@ -545,7 +584,15 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
           )
         );
       }
-      return resultsCache.get(cacheKey)!.get(pick.eventNumber);
+      return resultsCache.get(cacheKey)!;
+    }
+
+    async function loadPoolResult(
+      pick: HistoryPick
+    ): Promise<DrawEventResult | undefined> {
+      if (pick.eventNumber == null) return undefined;
+      const map = await loadPoolMap(pick);
+      return map?.get(pick.eventNumber);
     }
 
     // Pool: Svenska Spel först (rätt kupong-slug) – undvik fel land via Flashscore
@@ -561,11 +608,11 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
             ...p,
             status: "live",
             actual,
-            resultNote: `Live ${actual.replace("-", "–")} · Svenska Spel`,
+            resultNote: `Live ${String(actual).replace("-", "–")} · Svenska Spel`,
           });
           continue;
         }
-        if (p.market === "1x2") {
+        if (p.market === "1x2" && poolRes.outcome) {
           const hit = p.pick.includes(poolRes.outcome);
           const settledAt = p.settledAt || new Date().toISOString();
           out.push({
@@ -579,35 +626,55 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
           });
           continue;
         }
-        if (p.market === "mal") {
-          if (poolRes.homeGoals == null || poolRes.awayGoals == null) {
+        if (p.market === "mal" && p.product === "maltipset") {
+          // Rätt = bland de 8 målrikaste (inte ≥3 mål)
+          const map = await loadPoolMap(p);
+          if (!map || p.eventNumber == null) {
             out.push({
               ...p,
-              status: "pending",
-              actual: poolRes.outcome,
-              resultNote: `Resultat ${poolRes.outcome} · väntar på målantal`,
+              resultNote: p.resultNote || "Väntar på Svenska Spel…",
             });
             continue;
           }
-          const total = poolRes.homeGoals + poolRes.awayGoals;
-          const hit = total >= 3;
+          const { top8, anyLive } = maltipsetTop8FromResults(map);
+          const total =
+            (poolRes.homeGoals ?? 0) + (poolRes.awayGoals ?? 0);
+          const scoreLabel =
+            poolRes.status === "lottery"
+              ? `lottad ${total} mål`
+              : `${poolRes.homeGoals}–${poolRes.awayGoals}`;
+          if (anyLive) {
+            const provisional = top8.has(p.eventNumber);
+            out.push({
+              ...p,
+              status: "live",
+              actual: scoreLabel,
+              resultNote: provisional
+                ? `Provisionellt bland topp 8 · ${scoreLabel} (${total} mål)`
+                : `Provisionellt utanför topp 8 · ${scoreLabel} (${total} mål)`,
+            });
+            continue;
+          }
+          const hit = top8.has(p.eventNumber);
           out.push({
             ...p,
             status: hit ? "won" : "lost",
-            actual: `${poolRes.homeGoals}-${poolRes.awayGoals}`,
+            actual: scoreLabel,
             settledAt: p.settledAt || new Date().toISOString(),
             resultNote: hit
-              ? `Rätt · ${poolRes.homeGoals}–${poolRes.awayGoals} (≥3 mål)`
-              : `Fel · ${poolRes.homeGoals}–${poolRes.awayGoals} (<3 mål)`,
+              ? `Rätt · ${scoreLabel} (${total} mål) · bland de 8 målrikaste`
+              : `Fel · ${scoreLabel} (${total} mål) · inte bland topp 8`,
           });
           continue;
         }
       }
     }
 
-    // Flashscore bara utanför pool-1X2 – lagnamn kan träffa fel land
-    // (t.ex. flera "United"). Pool-facit = Svenska Spel med rätt kupong-slug.
-    if (!alreadySettled && !(isPoolProduct && p.market === "1x2")) {
+    // Flashscore bara utanför pool 1X2/Måltipset – lagnamn kan träffa fel land
+    if (
+      !alreadySettled &&
+      !(isPoolProduct && (p.market === "1x2" || p.product === "maltipset"))
+    ) {
       const viaFs = await settlePickViaFlashscore(p);
       if (viaFs) {
         out.push(viaFs);
@@ -647,7 +714,7 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
     }
 
     const settledAt = p.settledAt || new Date().toISOString();
-    if (p.market === "1x2") {
+    if (p.market === "1x2" && res.outcome) {
       const hit = p.pick.includes(res.outcome);
       const actual =
         res.homeGoals != null && res.awayGoals != null
@@ -665,26 +732,43 @@ async function settleDrawPicks(picks: HistoryPick[]): Promise<HistoryPick[]> {
       continue;
     }
 
-    if (p.market === "mal") {
-      if (res.homeGoals == null || res.awayGoals == null) {
+    if (p.market === "mal" && p.product === "maltipset") {
+      const map = await loadPoolMap(p);
+      if (!map || p.eventNumber == null || res.homeGoals == null || res.awayGoals == null) {
         out.push({
           ...p,
           status: "pending",
           actual: res.outcome,
-          resultNote: `Resultat ${res.outcome} · väntar på målantal (Flashscore)`,
+          resultNote: "Väntar på målantal (Svenska Spel)",
         });
         continue;
       }
+      const { top8, anyLive } = maltipsetTop8FromResults(map);
       const total = res.homeGoals + res.awayGoals;
-      const hit = total >= 3;
+      const scoreLabel =
+        res.status === "lottery"
+          ? `lottad ${total} mål`
+          : `${res.homeGoals}–${res.awayGoals}`;
+      if (anyLive) {
+        out.push({
+          ...p,
+          status: "live",
+          actual: scoreLabel,
+          resultNote: top8.has(p.eventNumber)
+            ? `Provisionellt bland topp 8 · ${scoreLabel}`
+            : `Provisionellt utanför topp 8 · ${scoreLabel}`,
+        });
+        continue;
+      }
+      const hit = top8.has(p.eventNumber);
       out.push({
         ...p,
         status: hit ? "won" : "lost",
-        actual: `${res.homeGoals}-${res.awayGoals}`,
+        actual: scoreLabel,
         settledAt,
         resultNote: hit
-          ? `Rätt · ${res.homeGoals}–${res.awayGoals} (≥3 mål)`
-          : `Fel · ${res.homeGoals}–${res.awayGoals} (<3 mål)`,
+          ? `Rätt · ${scoreLabel} (${total} mål) · bland de 8 målrikaste`
+          : `Fel · ${scoreLabel} (${total} mål) · inte bland topp 8`,
       });
       continue;
     }

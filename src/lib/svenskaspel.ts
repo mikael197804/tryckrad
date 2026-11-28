@@ -46,6 +46,8 @@ export type RawEvent = {
   eventNumber: number;
   eventDescription: string;
   cancelled: boolean;
+  /** T.ex. "Lottad till 1 mål" när matchen strukits. */
+  eventComment?: string | null;
   odds?: { one?: string; x?: string; two?: string } | null;
   startOdds?: { one?: string; x?: string; two?: string } | null;
   svenskaFolket?: {
@@ -101,16 +103,42 @@ export function drawApiSlug(
   return "topptipset";
 }
 
-/**
- * 1X2-facit från Svenska Spels matchresultat.
- * Fulltime = klart (90 min). Current utan FT = live. Aldrig halvlek/aggregat.
- */
-export function parseEventFacit(event: RawEvent): {
-  outcome: Outcome;
+export type ParsedFacit = {
+  outcome: Outcome | null;
   homeGoals: number;
   awayGoals: number;
-  status: "ft" | "live";
-} | null {
+  totalGoals: number;
+  status: "ft" | "live" | "lottery";
+  note: string | null;
+};
+
+/** Lottad match (Måltipset): "Lottad till 1 mål" → 1 mål i facit. */
+function parseLotteryGoals(event: RawEvent): ParsedFacit | null {
+  const comment = String(event.eventComment || "").trim();
+  if (!comment) return null;
+  const m = comment.match(/lottad\s+till\s+(\d+)\s*mål/i);
+  if (!m) return null;
+  const total = Number(m[1]);
+  if (!Number.isFinite(total) || total < 0) return null;
+  return {
+    outcome: null,
+    homeGoals: total,
+    awayGoals: 0,
+    totalGoals: total,
+    status: "lottery",
+    note: comment,
+  };
+}
+
+/**
+ * 1X2/mål-facit från Svenska Spels matchresultat.
+ * Fulltime = klart (90 min). Current utan FT = live. Lottad = fast målantal.
+ * Aldrig halvlek/aggregat.
+ */
+export function parseEventFacit(event: RawEvent): ParsedFacit | null {
+  const lottery = parseLotteryGoals(event);
+  if (lottery) return lottery;
+
   const results = event.match?.result;
   if (!Array.isArray(results) || results.length === 0) return null;
   const ft = results.find((r) => r.sportEventResultType === "Fulltime");
@@ -125,7 +153,36 @@ export function parseEventFacit(event: RawEvent): {
     outcome,
     homeGoals: h,
     awayGoals: a,
+    totalGoals: h + a,
     status: ft ? "ft" : "live",
+    note: null,
+  };
+}
+
+/**
+ * Måltipset-rank: flest mål, vid lika flest bortamål, därefter lägst matchnr
+ * (Svenska Spels spelregler).
+ */
+export function rankMaltipsetTop8(
+  events: Array<{
+    eventNumber: number;
+    homeGoals: number;
+    awayGoals: number;
+  }>
+): { top8: Set<number>; rankByEvent: Map<number, number> } {
+  const sorted = [...events].sort(
+    (a, b) =>
+      b.homeGoals +
+        b.awayGoals -
+        (a.homeGoals + a.awayGoals) ||
+      b.awayGoals - a.awayGoals ||
+      a.eventNumber - b.eventNumber
+  );
+  const rankByEvent = new Map<number, number>();
+  sorted.forEach((e, i) => rankByEvent.set(e.eventNumber, i + 1));
+  return {
+    top8: new Set(sorted.slice(0, 8).map((e) => e.eventNumber)),
+    rankByEvent,
   };
 }
 
@@ -482,8 +539,67 @@ export async function fetchEuropatipsetDraws(): Promise<RawDraw[]> {
   );
 }
 
+/** Hitta senaste Måltipset-drawNumber (list-API kan vara tom när allt stängt). */
+async function findLatestMaltipsetDrawNumber(): Promise<number | null> {
+  let best: number | null = null;
+  let probe = 2270;
+  let step = 8;
+  const first = await fetchOptionalDraw("maltipset", probe);
+  if (first) best = probe;
+  else {
+    for (const start of [2200, 2100, 2000, 1800]) {
+      const hit = await fetchOptionalDraw("maltipset", start);
+      if (hit) {
+        best = start;
+        probe = start;
+        break;
+      }
+    }
+  }
+  if (best == null) return null;
+
+  while (probe < 30000) {
+    const next = probe + step;
+    const draw = await fetchOptionalDraw("maltipset", next);
+    if (draw) {
+      best = next;
+      probe = next;
+      step = Math.min(step * 2, 64);
+    } else break;
+  }
+  let lo = (best ?? probe) + 1;
+  let hi = probe + step;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const draw = await fetchOptionalDraw("maltipset", mid);
+    if (draw) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
 export async function fetchMaltipsetDraws(): Promise<RawDraw[]> {
-  return (await fetchListWithRecentClosed("maltipset")).sort(
+  const fromList = await fetchListWithRecentClosed("maltipset");
+  if (fromList.length) {
+    return fromList.sort(
+      (a, b) =>
+        new Date(a.regCloseTime).getTime() - new Date(b.regCloseTime).getTime()
+    );
+  }
+
+  // List tom (allt stängt) – hämta senaste + nyligen stängda för facit
+  const latest = await findLatestMaltipsetDrawNumber();
+  if (latest == null) return [];
+  const numbers: number[] = [];
+  for (let n = latest; n >= Math.max(1, latest - 4); n--) numbers.push(n);
+  const draws = (
+    await Promise.all(numbers.map((n) => fetchOptionalDraw("maltipset", n)))
+  ).filter((d): d is RawDraw => isOpenOrRecentResultDraw(d));
+  return draws.sort(
     (a, b) =>
       new Date(a.regCloseTime).getTime() - new Date(b.regCloseTime).getTime()
   );

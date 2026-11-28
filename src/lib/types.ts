@@ -174,11 +174,18 @@ export type ValueOddsInfo = {
 
 /** Facit från Svenska Spel för just denna kupongmatch (90 min, ej aggregat). */
 export type MatchFacit = {
-  outcome: Outcome;
+  /** Null vid lottad match (bara målantal räknas). */
+  outcome: Outcome | null;
   homeGoals: number;
   awayGoals: number;
-  /** ft = Fulltime, live = Current utan slutsignal */
-  status: "ft" | "live";
+  totalGoals: number;
+  /** ft = Fulltime, live = Current, lottery = lottad målsumma */
+  status: "ft" | "live" | "lottery";
+  note?: string | null;
+  /** Måltipset: placering efter mål (1 = målrikast) */
+  goalRank?: number | null;
+  /** Måltipset: ingår i de 8 målrikaste */
+  inTop8?: boolean;
 };
 
 export type MatchAnalysis = {

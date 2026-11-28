@@ -6071,14 +6071,28 @@ export default function App() {
                         (p) => p.eventNumber === m.eventNumber
                       )?.undecidedNote;
                       const facit = m.facit;
-                      const facitHit =
-                        facit?.status === "ft" &&
-                        product !== "maltipset" &&
-                        m.pick.includes(facit.outcome);
-                      const facitMiss =
-                        facit?.status === "ft" &&
-                        product !== "maltipset" &&
-                        !m.pick.includes(facit.outcome);
+                      const isMal = product === "maltipset";
+                      const facitHit = isMal
+                        ? Boolean(facit?.inTop8) &&
+                          m.malSelected &&
+                          facit?.status !== "live"
+                        : Boolean(
+                            facit &&
+                              facit.status === "ft" &&
+                              facit.outcome &&
+                              m.pick.includes(facit.outcome)
+                          );
+                      const facitMiss = isMal
+                        ? Boolean(facit) &&
+                          m.malSelected &&
+                          facit?.status !== "live" &&
+                          !facit?.inTop8
+                        : Boolean(
+                            facit &&
+                              facit.status === "ft" &&
+                              facit.outcome &&
+                              !m.pick.includes(facit.outcome)
+                          );
                       const cardFacitClass = facit
                         ? facit.status === "live"
                           ? "facit-live"
@@ -6086,8 +6100,25 @@ export default function App() {
                             ? "facit-hit"
                             : facitMiss
                               ? "facit-miss"
-                              : ""
+                              : facit.inTop8
+                                ? "facit-hit"
+                                : ""
                         : "";
+                      const facitLabel = !facit
+                        ? ""
+                        : facit.status === "lottery"
+                          ? ` · Lottad ${facit.totalGoals} mål`
+                          : facit.status === "live"
+                            ? ` · Live ${facit.homeGoals}–${facit.awayGoals} (${facit.totalGoals} mål)`
+                            : isMal
+                              ? ` · Facit ${facit.homeGoals}–${facit.awayGoals} (${facit.totalGoals} mål)${
+                                  facit.inTop8
+                                    ? ` · topp ${facit.goalRank}`
+                                    : ` · rank ${facit.goalRank}`
+                                }`
+                              : ` · Facit ${facit.homeGoals}–${facit.awayGoals}${
+                                  facit.outcome ? ` (${facit.outcome})` : ""
+                                }`;
                       return (
                       <article
                         className={`match-card ${undecided ? "undecided-match" : ""} ${cardFacitClass}`}
@@ -6108,13 +6139,38 @@ export default function App() {
                             <div className="reason">
                               {fmtTime(m.matchStart)} · {m.league}
                               {undecidedNote ? ` · ${undecidedNote}` : ""}
-                              {facit
-                                ? ` · ${facit.status === "live" ? "Live" : "Facit"} ${facit.homeGoals}–${facit.awayGoals} (${facit.outcome})`
-                                : ""}
+                              {facitLabel}
                             </div>
                           </div>
                           <div className="pick-cells">
-                            {facit && product !== "maltipset" ? (
+                            {isMal ? (
+                              <>
+                                <span
+                                  className={`pick-cell ${m.malSelected ? "on" : ""} ${
+                                    facit?.inTop8 ? "facit-cell" : ""
+                                  }`}
+                                >
+                                  {m.malSelected ? "M" : "·"}
+                                </span>
+                                {facit && (
+                                  <span
+                                    className={`oddset-result-badge ${
+                                      facit.status === "live"
+                                        ? "live"
+                                        : facit.inTop8
+                                          ? "won"
+                                          : "lost"
+                                    }`}
+                                  >
+                                    {facit.status === "live"
+                                      ? `${facit.totalGoals}mål`
+                                      : facit.inTop8
+                                        ? `Topp${facit.goalRank}`
+                                        : `${facit.totalGoals}mål`}
+                                  </span>
+                                )}
+                              </>
+                            ) : facit && facit.outcome ? (
                               <>
                                 {(["1", "X", "2"] as Outcome[]).map((o) => (
                                   <span
@@ -6146,12 +6202,6 @@ export default function App() {
                                       : "Fel"}
                                 </span>
                               </>
-                            ) : product === "maltipset" ? (
-                              <span
-                                className={`pick-cell ${m.malSelected ? "on" : ""}`}
-                              >
-                                {m.malSelected ? "M" : "·"}
-                              </span>
                             ) : (
                               (["1", "X", "2"] as Outcome[]).map((o) => (
                                 <span
@@ -6182,8 +6232,14 @@ export default function App() {
                                 facit.status === "live" ? "live" : ""
                               }`}
                             >
-                              {facit.status === "live" ? "Live" : "Facit"}{" "}
-                              {facit.homeGoals}–{facit.awayGoals}
+                              {facit.status === "lottery"
+                                ? `Lottad ${facit.totalGoals} mål`
+                                : facit.status === "live"
+                                  ? `Live ${facit.homeGoals}–${facit.awayGoals}`
+                                  : `Facit ${facit.homeGoals}–${facit.awayGoals}`}
+                              {isMal && facit.inTop8
+                                ? ` · topp ${facit.goalRank}`
+                                : ""}
                             </span>
                           )}
                         </div>

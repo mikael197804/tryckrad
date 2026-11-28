@@ -20,6 +20,7 @@ import {
   parseEventFacit,
   parseOdds,
   participants,
+  rankMaltipsetTop8,
   type ProductKind,
   type RawDraw,
   type RawEvent,
@@ -995,6 +996,30 @@ export async function analyzeDraw(
       .sort((a, b) => a.eventNumber - b.eventNumber);
   } else {
     matches.sort((a, b) => a.eventNumber - b.eventNumber);
+  }
+
+  // Facit-rank för Måltipset (och målantal på övriga) när resultat finns
+  const facitRows = matches
+    .filter((m) => m.facit)
+    .map((m) => ({
+      eventNumber: m.eventNumber,
+      homeGoals: m.facit!.homeGoals,
+      awayGoals: m.facit!.awayGoals,
+    }));
+  if (facitRows.length) {
+    const { top8, rankByEvent } = rankMaltipsetTop8(facitRows);
+    matches = matches.map((m) => {
+      if (!m.facit) return m;
+      return {
+        ...m,
+        facit: {
+          ...m.facit,
+          totalGoals: m.facit.totalGoals ?? m.facit.homeGoals + m.facit.awayGoals,
+          goalRank: rankByEvent.get(m.eventNumber) ?? null,
+          inTop8: top8.has(m.eventNumber),
+        },
+      };
+    });
   }
 
   const safeWinners: SafeWinnerTip[] = matches
