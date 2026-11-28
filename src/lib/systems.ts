@@ -1,4 +1,9 @@
 import {
+  maltipsetScore,
+  rankByMaltipsetScore,
+  selectMalR14,
+} from "./malSelect";
+import {
   liftPicksTowardMinPayout,
   minPayoutForProduct,
 } from "./poolPayout";
@@ -538,16 +543,12 @@ function combinations(n: number, k: number): number {
   return Math.round(r);
 }
 
-/** Måltipset: markera N matcher, vinst om 8 målrikaste ingår (M-system). */
+/** Måltipset: M8–M12 + R14 (samma bredd som manuellt R-system). */
 export function generateMaltipsetSystems(
   matches: MatchAnalysis[],
   rowPrice = 2.5
 ): GeneratedSystem[] {
-  const ranked = [...matches].sort((a, b) => {
-    const ra = a.goalRank ?? 999;
-    const rb = b.goalRank ?? 999;
-    return ra - rb;
-  });
+  const ranked = rankByMaltipsetScore(matches);
   if (ranked.length < 8) return [];
 
   const systems: GeneratedSystem[] = [];
@@ -559,14 +560,15 @@ export function generateMaltipsetSystems(
     const selected = ranked.slice(0, n);
     const picks: SystemPick[] = matches.map((m) => {
       const on = selected.some((s) => s.eventNumber === m.eventNumber);
+      const br = maltipsetScore(m);
       return {
         eventNumber: m.eventNumber,
         description: m.description,
         outcomes: on ? (["1"] as Outcome[]) : [],
         cover: "enkel",
         reason: on
-          ? `Markerad (målrank ${m.goalRank})`
-          : `Ej markerad (rank ${m.goalRank})`,
+          ? `Markerad (målrank ${m.goalRank ?? "?"}${br.note ? ` · ${br.note}` : ""})`
+          : `Ej markerad (rank ${m.goalRank ?? "?"})`,
       };
     });
     systems.push({
@@ -574,13 +576,48 @@ export function generateMaltipsetSystems(
       costKr: cost,
       rows,
       picks,
-      summary: `${n} matcher markerade · ${rows} rader × ${String(rowPrice).replace(".", ",")} kr. Tippar de målrikaste.`,
+      summary: `${n} matcher markerade · ${rows} rader × ${String(rowPrice).replace(".", ",")} kr. Tippar de målrikaste. Byt 1–2 säkra favoriter mot lagre matcher med bortamålspotential vid behov.`,
       risk: n <= 8 ? "högt" : n <= 10 ? "medel" : "lågt",
       kind: "mal",
       malEventNumbers: selected.map((m) => m.eventNumber),
       estimatedHitPct: null,
     });
   }
+
+  // R14: samma typ av system som manuellt R med 14 markeringar
+  if (ranked.length >= 14) {
+    const { selected, tipLines } = selectMalR14(matches);
+    const rows = combinations(selected.length, 8);
+    const cost = Math.round(rows * rowPrice * 100) / 100;
+    const selectedSet = new Set(selected.map((m) => m.eventNumber));
+    const picks: SystemPick[] = matches.map((m) => {
+      const on = selectedSet.has(m.eventNumber);
+      const br = maltipsetScore(m);
+      return {
+        eventNumber: m.eventNumber,
+        description: m.description,
+        outcomes: on ? (["1"] as Outcome[]) : [],
+        cover: "enkel",
+        reason: on
+          ? `R14-markerad${br.note ? ` · ${br.note}` : ""}`
+          : `Ej i R14 (rank ${m.goalRank ?? "?"})`,
+      };
+    });
+    systems.push({
+      name: `R14 · ${String(cost).replace(".", ",")} kr`,
+      costKr: cost,
+      rows,
+      picks,
+      summary: tipLines.join(" "),
+      risk: "lågt",
+      kind: "r",
+      rSystem: "R14",
+      malEventNumbers: selected.map((m) => m.eventNumber),
+      estimatedHitPct: null,
+      guaranteeRights: 8,
+    });
+  }
+
   return systems;
 }
 

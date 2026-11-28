@@ -5971,7 +5971,7 @@ export default function App() {
                 <section className="panel panel-systems">
                   <h2>
                     {product === "maltipset"
-                      ? "M-system (8 målrikaste)"
+                      ? "M-system + R14"
                       : isStrykFamily(product)
                         ? "Systemspel (6) · R 4-4-144"
                         : "System 48–720 kr"}
@@ -5981,7 +5981,9 @@ export default function App() {
                       ? "48 kr är ett säkerhetssystem: gardering där det skakar, enkel bara vid stark odds/folk-konsensus. Siffran ~% är uppskattad chans till 8 rätt – inte garanti. "
                       : isStrykFamily(product)
                         ? "Sex systemspel: matematiska kuponger plus reducerat R 4-4-144 (4 hel · 4 halv · 5 spik, garanti 12 rätt om tecknen sitter). "
-                        : ""}
+                        : product === "maltipset"
+                          ? "M8–M12 tippar de målrikaste. R14 markerar 14 matcher (som manuellt R-system) och byter ut favoritfällor mot lagre matcher med bortamålspotential. "
+                          : ""}
                     Utdelning (odds × omsättning): golv minst{" "}
                     {product === "powerplay" || product === "topptipset"
                       ? "2 000"
@@ -5989,7 +5991,7 @@ export default function App() {
                     kr. Välj <strong>Min rad</strong> för att tippa/gardera själv
                     och se spannet lägsta–högsta utdelning. Kostnad = antal
                     kombinationer × {String(draw.rowPrice).replace(".", ",")} kr
-                    {product === "maltipset" ? " (M8–M12)" : ""}.
+                    {product === "maltipset" ? " (M8–M12 · R14)" : ""}.
                   </p>
                   <div className="system-switch">
                     {supportsMyRow(product) && (

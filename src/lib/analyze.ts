@@ -41,9 +41,12 @@ import {
 } from "./learning";
 import { resolveMultiBookOdds } from "./multiBookOdds";
 import {
+  maltipsetScore,
+  rankByMaltipsetScore,
+} from "./malSelect";
+import {
   analyzeValueOdds,
   applyValueOddsToScores,
-  overMarketValue,
 } from "./valueOdds";
 
 const MS_HOUR = 1000 * 60 * 60;
@@ -944,53 +947,30 @@ export async function analyzeDraw(
     })
   );
 
-  // Måltipset: rangordna efter förväntat målantal, tippa topp 8
+  // Måltipset: rangordna efter målpoäng (straffar favoritfällor, lyfter lagre/borta)
   let malTip: number[] = [];
   if (product === "maltipset") {
-    const malScore = (m: MatchAnalysis) => {
-      let s = m.goals.expectedGoals ?? 0;
-      const ov = overMarketValue({
-        overOdds: m.goals.mainLineOverOdds,
-        modelProb:
-          m.goals.over25ProbPct != null ? m.goals.over25ProbPct / 100 : null,
-      });
-      if (ov.isValue) s += 0.18;
-      // Stark utjämnarpress (jakt på 1–1 vid 0–1) lyfter måltips
-      if (m.goals.equalizer.level === "strong") s += 0.22;
-      else if (m.goals.equalizer.level === "medium") s += 0.1;
-      else s -= 0.08;
-      return s;
-    };
-    const ranked = [...matches].sort((a, b) => {
-      const ga = malScore(a);
-      const gb = malScore(b);
-      if (gb !== ga) return gb - ga;
-      const oa = a.goals.over25ProbPct ?? 0;
-      const ob = b.goals.over25ProbPct ?? 0;
-      if (ob !== oa) return ob - oa;
-      return a.eventNumber - b.eventNumber;
-    });
+    const ranked = rankByMaltipsetScore(matches);
     ranked.forEach((m, i) => {
       m.goalRank = i + 1;
       m.malSelected = i < 8;
     });
     malTip = ranked.slice(0, 8).map((m) => m.eventNumber);
+    goalAlerts.unshift(
+      "Måltipset-tips: byt 1–2 säkra favoriter (lågt mål-tak) mot lagre matcher med bortamålspotential — där fanns 7:an/8:an senast."
+    );
     matches = matches
       .map((m) => {
         const r = ranked.find((x) => x.eventNumber === m.eventNumber)!;
-        const ov = overMarketValue({
-          overOdds: r.goals.mainLineOverOdds,
-          modelProb:
-            r.goals.over25ProbPct != null ? r.goals.over25ProbPct / 100 : null,
-        });
-        const valueBit = ov.note ? ` · ${ov.note}` : "";
+        const br = maltipsetScore(r);
+        const tipBit = br.note ? ` · ${br.note}` : "";
         return {
           ...m,
           goalRank: r.goalRank,
           malSelected: r.malSelected,
           pickReason: r.malSelected
-            ? `Måltips #${r.goalRank}: ${r.goals.note}${valueBit}`
-            : `Ej bland topp 8 (rank ${r.goalRank}): ${r.goals.note}${valueBit}`,
+            ? `Måltips #${r.goalRank}: ${r.goals.note}${tipBit}`
+            : `Ej bland topp 8 (rank ${r.goalRank}): ${r.goals.note}${tipBit}`,
         };
       })
       .sort((a, b) => a.eventNumber - b.eventNumber);
