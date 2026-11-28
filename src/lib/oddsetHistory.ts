@@ -1,6 +1,6 @@
 import type { OddsetCandidate } from "./oddset";
 import { learnFromSettledTips } from "./oddsetLearning";
-import { lookupMatchScore } from "./oddsetSettle";
+import { lookupMatchCards, lookupMatchScore } from "./oddsetSettle";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
 
@@ -12,6 +12,8 @@ export type OddsetTrackedTip = OddsetCandidate & {
   homeGoals: number | null;
   awayGoals: number | null;
   totalGoals: number | null;
+  yellowCards?: number | null;
+  redCards?: number | null;
   settledAt: string | null;
   resultNote: string | null;
 };
@@ -20,10 +22,16 @@ const RETENTION_MS = 8 * 60 * 60 * 1000;
 const STORE_PATH = path.join("/tmp", "mikaels-oddset-history.json");
 
 export function oddsetTipKey(
-  t: Pick<OddsetCandidate, "eventId" | "market" | "pick1x2">
+  t: Pick<OddsetCandidate, "eventId" | "market" | "pick1x2" | "line">
 ): string {
   if (t.market === "1x2") {
     return `${t.eventId}:1x2:${t.pick1x2 || "?"}`;
+  }
+  if (t.market === "yellow_cards") {
+    return `${t.eventId}:yellow_cards:${t.line ?? "?"}`;
+  }
+  if (t.market === "red_card") {
+    return `${t.eventId}:red_card`;
   }
   return `${t.eventId}:${t.market || "over_1_5"}`;
 }
@@ -230,6 +238,66 @@ function applyScore(
   };
 }
 
+function applyCards(
+  tip: OddsetTrackedTip,
+  cards: NonNullable<Awaited<ReturnType<typeof lookupMatchCards>>>
+): OddsetTrackedTip {
+  if (tip.market === "red_card") {
+    const hit = cards.redCards >= 1;
+    if (cards.status === "live" && !hit) {
+      return {
+        ...tip,
+        outcome: "live",
+        yellowCards: cards.yellowCards,
+        redCards: cards.redCards,
+        settledAt: null,
+        resultNote: `Live · ${cards.yellowCards} gula · ${cards.redCards} röda · väntar på rött`,
+      };
+    }
+    return {
+      ...tip,
+      outcome: hit ? "won" : "lost",
+      yellowCards: cards.yellowCards,
+      redCards: cards.redCards,
+      settledAt:
+        cards.status === "final" || hit
+          ? new Date().toISOString()
+          : tip.settledAt,
+      resultNote: hit
+        ? `Rätt · ${cards.redCards} rött kort (${cards.yellowCards} gula)`
+        : `Fel · inget rött kort (${cards.yellowCards} gula)`,
+    };
+  }
+
+  // yellow_cards / antal kort Över linje
+  const line = tip.line ?? 3.5;
+  const points = cards.totalCardPoints;
+  const hit = points > line;
+  if (cards.status === "live" && !hit) {
+    return {
+      ...tip,
+      outcome: "live",
+      yellowCards: cards.yellowCards,
+      redCards: cards.redCards,
+      settledAt: null,
+      resultNote: `Live · ${cards.yellowCards} gula · ${cards.redCards} röda (${points} kortpoäng) · Över ${String(line).replace(".", ",")}`,
+    };
+  }
+  return {
+    ...tip,
+    outcome: hit ? "won" : "lost",
+    yellowCards: cards.yellowCards,
+    redCards: cards.redCards,
+    settledAt:
+      cards.status === "final" || hit
+        ? new Date().toISOString()
+        : tip.settledAt,
+    resultNote: hit
+      ? `Rätt · ${cards.yellowCards} gula · ${cards.redCards} röda (${points} > ${String(line).replace(".", ",")})`
+      : `Fel · ${cards.yellowCards} gula · ${cards.redCards} röda (${points} ≤ ${String(line).replace(".", ",")})`,
+  };
+}
+
 /** Uppdatera resultat för alla tips inom 8 h. */
 export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
   await ensureLoaded();
@@ -248,6 +316,23 @@ export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
       continue;
     }
     try {
+      if (tip.market === "red_card" || tip.market === "yellow_cards") {
+        const cards = await lookupMatchCards({
+          home: tip.home,
+          away: tip.away,
+          kickoff: tip.kickoff,
+        });
+        if (!cards) {
+          updated.push({
+            ...tip,
+            resultNote: tip.resultNote || "Väntar på kortstatistik…",
+          });
+          continue;
+        }
+        updated.push(applyCards(tip, cards));
+        continue;
+      }
+
       const score = await lookupMatchScore({
         home: tip.home,
         away: tip.away,

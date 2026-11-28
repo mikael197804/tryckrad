@@ -8,6 +8,15 @@ export type MatchScoreResult = {
   sourceName: string;
 };
 
+export type MatchCardsResult = {
+  yellowCards: number;
+  redCards: number;
+  /** Approximation Oddset Antal kort: gul=1, rött=2. */
+  totalCardPoints: number;
+  status: "live" | "final";
+  sourceName: string;
+};
+
 type EspnCompetitor = {
   homeAway?: string;
   score?: string | number;
@@ -15,6 +24,7 @@ type EspnCompetitor = {
 };
 
 type EspnEvent = {
+  id?: string | number;
   name?: string;
   shortName?: string;
   date?: string;
@@ -305,4 +315,114 @@ export async function lookupMatchScore(input: {
     /* fallback ESPN */
   }
   return lookupEspnScore(input);
+}
+
+type EspnStat = {
+  name?: string;
+  displayName?: string;
+  label?: string;
+  displayValue?: string | number;
+  value?: string | number;
+};
+
+async function fetchEspnCardSummary(
+  eventId: string
+): Promise<{ yellow: number; red: number } | null> {
+  try {
+    const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "sv-SE,sv;q=0.9,en;q=0.8",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      boxscore?: {
+        teams?: Array<{
+          statistics?: EspnStat[];
+        }>;
+      };
+    };
+    const teams = json.boxscore?.teams || [];
+    if (teams.length < 2) return null;
+    let yellow = 0;
+    let red = 0;
+    for (const t of teams) {
+      for (const st of t.statistics || []) {
+        const key = String(
+          st.name || st.displayName || st.label || ""
+        ).toLowerCase();
+        const raw = st.displayValue ?? st.value;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) continue;
+        if (key === "yellowcards" || key.includes("yellow")) yellow += n;
+        if (key === "redcards" || (key.includes("red") && key.includes("card")))
+          red += n;
+      }
+    }
+    return { yellow, red };
+  } catch {
+    return null;
+  }
+}
+
+/** Gula/röda kort via ESPN summary (för Oddset kort-tips). */
+export async function lookupMatchCards(input: {
+  home: string;
+  away: string;
+  kickoff: string;
+}): Promise<MatchCardsResult | null> {
+  const stockholm = ymdInZone(input.kickoff, STOCKHOLM);
+  const utc = ymdInZone(input.kickoff, "UTC");
+  const dates = Array.from(
+    new Set([
+      stockholm,
+      utc,
+      neighborYmd(stockholm, -1),
+      neighborYmd(stockholm, 1),
+    ])
+  );
+  const events = await scoreboardForDates(dates);
+  let best: { score: number; ev: EspnEvent } | null = null;
+
+  for (const ev of events) {
+    const teams = eventTeams(ev);
+    if (!teams) continue;
+    const homeScore = teamNameScore(input.home, teams.home);
+    const awayScore = teamNameScore(input.away, teams.away);
+    const flippedHome = teamNameScore(input.home, teams.away);
+    const flippedAway = teamNameScore(input.away, teams.home);
+    const direct =
+      Math.min(homeScore, awayScore) * 0.55 +
+      ((homeScore + awayScore) / 2) * 0.45;
+    const flipped =
+      Math.min(flippedHome, flippedAway) * 0.55 +
+      ((flippedHome + flippedAway) / 2) * 0.45;
+    const matchScore = Math.max(direct, flipped);
+    if (matchScore < 0.55) continue;
+    const st = classifyStatus(ev);
+    const statusBoost = st === "final" ? 0.15 : st === "live" ? 0.05 : -0.2;
+    const total = matchScore + statusBoost;
+    if (!best || total > best.score) best = { score: total, ev };
+  }
+
+  if (!best?.ev?.id) return null;
+  const st = classifyStatus(best.ev);
+  if (st === "pre" || st === "unknown") return null;
+
+  const cards = await fetchEspnCardSummary(String(best.ev.id));
+  if (!cards) return null;
+
+  return {
+    yellowCards: cards.yellow,
+    redCards: cards.red,
+    totalCardPoints: cards.yellow + cards.red * 2,
+    status: st === "final" ? "final" : "live",
+    sourceName: best.ev.name || `${input.home} – ${input.away}`,
+  };
 }

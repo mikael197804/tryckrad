@@ -48,7 +48,12 @@ export type { OddsetTrackedTip } from "./oddsetHistory";
 export type { OddsetLearningMemory, OddsetLesson } from "./oddsetLearning";
 export type { EqualizerAssessment } from "./equalizerPressure";
 export type { HockeyAnalysisAlerts } from "./oddsetHockey";
-export type OddsetMarket = "over_1_5" | "over_2_5" | "1x2";
+export type OddsetMarket =
+  | "over_1_5"
+  | "over_2_5"
+  | "1x2"
+  | "red_card"
+  | "yellow_cards";
 export type Oddset1x2Pick = "1" | "X" | "2";
 export type OddsetSport = "football" | "hockey";
 
@@ -76,7 +81,8 @@ export type OddsetCandidate = {
   /** Fotboll (Oddset Ö1,5/1X2) eller ishockey (Hockey · 1X2 × 9). */
   sport?: OddsetSport;
   market: OddsetMarket;
-  line: 1.5 | 2.5 | null;
+  /** Ö1,5/Ö2,5 eller kortlinje (t.ex. 3,5 / 4,5) för antal gula kort. */
+  line: number | null;
   /** 1X2-utgång när market === "1x2". */
   pick1x2?: Oddset1x2Pick | null;
   odds: number;
@@ -124,6 +130,12 @@ export type OddsetDayTip = {
   /** Upp till 5 1X2-tips (fotboll) med samma analysram. */
   selected1x2: OddsetCandidate[];
   candidates1x2: OddsetCandidate[];
+  /** Upp till 5 rött kort Ja-tips. */
+  selectedRedCard: OddsetCandidate[];
+  candidatesRedCard: OddsetCandidate[];
+  /** Upp till 5 antal kort / gula kort Över-tips. */
+  selectedYellowCards: OddsetCandidate[];
+  candidatesYellowCards: OddsetCandidate[];
   /** Upp till 9 ishockey-1X2 (regulation) – Hockey 9-stil. */
   selectedHockey1x2: OddsetCandidate[];
   candidatesHockey1x2: OddsetCandidate[];
@@ -133,8 +145,11 @@ export type OddsetDayTip = {
   analyzedCount: number;
   eligibleCount: number;
   eligible1x2Count: number;
+  eligibleRedCardCount: number;
+  eligibleYellowCardsCount: number;
   eligibleHockey1x2Count: number;
   picksPerDay: number;
+  picksCards: number;
   picksHockey1x2: number;
   /** Powerplay-liknande alertlistor för Hockey · 1X2. */
   hockeyAlerts?: HockeyAnalysisAlerts;
@@ -154,6 +169,8 @@ export type OddsetDayTip = {
 };
 
 const PICKS_PER_DAY = 5;
+/** Rött kort + antal gula/kort: samma antal tips som Ö1,5/1X2. */
+const PICKS_CARDS = 5;
 /** Hockey · 1X2: nio matcher (samma upplägg som Hockey 9 / poolspel). */
 const PICKS_HOCKEY_1X2 = 9;
 
@@ -220,7 +237,9 @@ type MatchMarkets = {
   awayOver05: number | null;
   redCardYes: number | null;
   redCardNo: number | null;
+  /** Oddset “Antal kort” – mest gula; rött räknas också. */
   totalCardsOver: { line: number; odds: number } | null;
+  totalCardsUnder: { line: number; odds: number } | null;
 };
 
 function stockholmDateIso(date = new Date()): string {
@@ -665,12 +684,16 @@ function extractMarkets(
   let redCardYes: number | null = null;
   let redCardNo: number | null = null;
   let totalCardsOver: { line: number; odds: number } | null = null;
+  let totalCardsUnder: { line: number; odds: number } | null = null;
 
   const homeN = homeName ? normalizeName(homeName) : "";
   const awayN = awayName ? normalizeName(awayName) : "";
 
   for (const bo of betOffers) {
-    const label = bo.criterion?.englishLabel || bo.criterion?.label || "";
+    const eng = bo.criterion?.englishLabel || "";
+    const sv = bo.criterion?.label || "";
+    const label = eng || sv;
+    const labelBlob = `${eng} ${sv}`.toLowerCase();
 
     const isTotalGoals =
       label === "Total Goals" ||
@@ -773,7 +796,15 @@ function extractMarkets(
       }
     }
 
-    if (label === "Red Card given" || label === "Rött kort i matchen") {
+    // Matchnivå: Rött kort utdelat / Red Card given (inte lag-/spelarspecial)
+    const isMatchRedCard =
+      eng === "Red Card given" ||
+      sv === "Rött kort i matchen" ||
+      sv === "Rött kort utdelat i matchen" ||
+      (/red card given/i.test(eng) &&
+        !/given a red card/i.test(eng) &&
+        !/- /.test(eng));
+    if (isMatchRedCard) {
       for (const o of bo.outcomes || []) {
         const side = (o.label || "").toLowerCase();
         const odds = parseOdds(o.odds);
@@ -783,19 +814,36 @@ function extractMarkets(
       }
     }
 
-    if (label === "Total Cards" || label === "Antal kort") {
+    // Oddset “Antal kort” ≈ gula (+röda). Ej lag-specifik (“Antal kort - Lag”).
+    const isMatchTotalCards =
+      (eng === "Total Cards" || sv === "Antal kort") &&
+      !/- /.test(eng) &&
+      !/- /.test(sv) &&
+      !labelBlob.includes("player") &&
+      !labelBlob.includes("spelare");
+    if (isMatchTotalCards) {
       for (const o of bo.outcomes || []) {
         const side = (o.label || "").toLowerCase();
         const line = parseLine(o.line);
         const odds = parseOdds(o.odds);
         if (odds == null || line == null) continue;
-        if (side !== "över" && side !== "over") continue;
-        // Prefer main line around 3.5–4.5
-        if (
-          !totalCardsOver ||
-          Math.abs(line - 4) < Math.abs(totalCardsOver.line - 4)
-        ) {
-          totalCardsOver = { line, odds };
+        if (side === "över" || side === "over") {
+          // Prefer main line around 3.5–4.5 (gula kort-marknaden)
+          if (
+            !totalCardsOver ||
+            Math.abs(line - 4) < Math.abs(totalCardsOver.line - 4)
+          ) {
+            totalCardsOver = { line, odds };
+          }
+        }
+        if (side === "under") {
+          if (
+            !totalCardsUnder ||
+            (totalCardsOver && line === totalCardsOver.line) ||
+            Math.abs(line - 4) < Math.abs(totalCardsUnder.line - 4)
+          ) {
+            totalCardsUnder = { line, odds };
+          }
         }
       }
     }
@@ -818,6 +866,7 @@ function extractMarkets(
     redCardYes,
     redCardNo,
     totalCardsOver,
+    totalCardsUnder,
   };
 }
 
@@ -1466,6 +1515,191 @@ function build1x2Candidate(
   };
 }
 
+/** Oddset: Rött kort Ja – värde + rivalitet. */
+function buildRedCardCandidate(
+  event: KambiEvent,
+  markets: MatchMarkets
+): OddsetCandidate | null {
+  if (markets.redCardYes == null || markets.redCardYes <= 1) return null;
+  // Undvik ultrakorta (nästan given) och hopplösa longshots
+  if (markets.redCardYes < 2.4 || markets.redCardYes > 7.5) return null;
+
+  const home = event.homeName || event.name.split(" - ")[0] || event.name;
+  const away =
+    event.awayName || event.name.split(" - ").slice(1).join(" - ") || "";
+  const league = event.group || "";
+  const country = countryOf(event);
+  const rivalry = analyzeRivalry(home, away, league);
+  const redCard = analyzeRedCard(markets, rivalry);
+  if (redCard.level === "low" && rivalry.level === "none") return null;
+  if (redCard.probabilityPct != null && redCard.probabilityPct < 18) return null;
+
+  const implied =
+    markets.redCardNo != null && markets.redCardNo > 1
+      ? (1 / markets.redCardYes) /
+        (1 / markets.redCardYes + 1 / markets.redCardNo)
+      : Math.min(0.55, 1 / markets.redCardYes);
+  const confidence = Math.round(implied * 1000) / 10;
+
+  const reasons: string[] = [];
+  reasons.push(
+    `Rött kort Ja @ ${markets.redCardYes.toFixed(2).replace(".", ",")} (~${confidence.toFixed(0).replace(".", ",")}%)`
+  );
+  if (markets.redCardNo != null) {
+    reasons.push(
+      `Nej @ ${markets.redCardNo.toFixed(2).replace(".", ",")}`
+    );
+  }
+  if (rivalry.level !== "none") reasons.push(rivalry.note);
+  if (redCard.note) reasons.push(redCard.note);
+  if (markets.totalCardsOver) {
+    reasons.push(
+      `Antal kort Över ${markets.totalCardsOver.line.toFixed(1).replace(".", ",")} @ ${markets.totalCardsOver.odds.toFixed(2).replace(".", ",")} – fysisk match`
+    );
+  }
+
+  let score = confidence * 1.1;
+  if (rivalry.level === "likely") score += 14;
+  else if (rivalry.level === "possible") score += 7;
+  if (redCard.level === "high") score += 10;
+  else if (redCard.level === "medium") score += 5;
+  // Preferera odds ca 3,0–5,5
+  score += Math.max(0, 12 - Math.abs(markets.redCardYes - 4.2) * 4);
+  if (
+    /premier league|la liga|serie a|bundesliga|ligue 1|championship|eredivisie|primeira|allsvenskan/i.test(
+      league
+    )
+  ) {
+    score += 4;
+  }
+
+  return {
+    eventId: event.id,
+    home,
+    away,
+    league,
+    country,
+    kickoff: event.start,
+    sport: "football",
+    market: "red_card",
+    line: null,
+    pick1x2: null,
+    odds: markets.redCardYes,
+    odds15: markets.odds15,
+    odds25: markets.odds25,
+    odds35: markets.odds35,
+    under15: markets.under15,
+    homeOdds: markets.homeOdds,
+    awayOdds: markets.awayOdds,
+    drawOdds: markets.drawOdds,
+    over25ProbPct: confidence,
+    expectedGoals: null,
+    rivalry,
+    redCard,
+    score,
+    reason: reasons.join(". "),
+    url: eventUrl(event.id),
+  };
+}
+
+/**
+ * Oddset: Antal kort Över (gula dominerar marknaden).
+ * Tippar Över huvudlinje ca 3,5–5,5.
+ */
+function buildYellowCardsCandidate(
+  event: KambiEvent,
+  markets: MatchMarkets
+): OddsetCandidate | null {
+  const over = markets.totalCardsOver;
+  if (!over || over.odds <= 1) return null;
+  if (over.line < 2.5 || over.line > 6.5) return null;
+  if (over.odds < 1.45 || over.odds > 2.45) return null;
+
+  const home = event.homeName || event.name.split(" - ")[0] || event.name;
+  const away =
+    event.awayName || event.name.split(" - ").slice(1).join(" - ") || "";
+  const league = event.group || "";
+  const country = countryOf(event);
+  const rivalry = analyzeRivalry(home, away, league);
+  const redCard = analyzeRedCard(markets, rivalry);
+
+  let implied: number | null = null;
+  if (
+    markets.totalCardsUnder &&
+    markets.totalCardsUnder.line === over.line &&
+    markets.totalCardsUnder.odds > 1
+  ) {
+    const a = 1 / over.odds;
+    const b = 1 / markets.totalCardsUnder.odds;
+    implied = a / (a + b);
+  } else {
+    implied = Math.min(0.72, (1 / over.odds) * 1.04);
+  }
+  const confidence = Math.round(implied * 1000) / 10;
+  if (confidence < 48) return null;
+
+  const reasons: string[] = [];
+  reasons.push(
+    `Antal kort (gula) Över ${over.line.toFixed(1).replace(".", ",")} @ ${over.odds.toFixed(2).replace(".", ",")} (~${confidence.toFixed(0)}%)`
+  );
+  if (markets.totalCardsUnder && markets.totalCardsUnder.line === over.line) {
+    reasons.push(
+      `Under @ ${markets.totalCardsUnder.odds.toFixed(2).replace(".", ",")}`
+    );
+  }
+  if (rivalry.level !== "none") {
+    reasons.push(`${rivalry.note} – fler bokningar`);
+  }
+  if (redCard.level !== "low") {
+    reasons.push(`hets/rött kort: ${redCard.note}`);
+  }
+  reasons.push("Oddset Antal kort = gula (+röda); tippar målrik kortmatch");
+
+  let score = confidence * 1.15;
+  if (rivalry.level === "likely") score += 12;
+  else if (rivalry.level === "possible") score += 6;
+  if (redCard.level === "high") score += 8;
+  else if (redCard.level === "medium") score += 4;
+  // Preferera linje nära 4 och odds ca 1,70–1,95
+  score += Math.max(0, 10 - Math.abs(over.line - 4) * 5);
+  score += Math.max(0, 10 - Math.abs(over.odds - 1.8) * 14);
+  if (
+    /premier league|la liga|serie a|bundesliga|ligue 1|championship|eredivisie|primeira|allsvenskan/i.test(
+      league
+    )
+  ) {
+    score += 5;
+  }
+
+  return {
+    eventId: event.id,
+    home,
+    away,
+    league,
+    country,
+    kickoff: event.start,
+    sport: "football",
+    market: "yellow_cards",
+    line: over.line,
+    pick1x2: null,
+    odds: over.odds,
+    odds15: markets.odds15,
+    odds25: markets.odds25,
+    odds35: markets.odds35,
+    under15: markets.under15,
+    homeOdds: markets.homeOdds,
+    awayOdds: markets.awayOdds,
+    drawOdds: markets.drawOdds,
+    over25ProbPct: confidence,
+    expectedGoals: null,
+    rivalry,
+    redCard,
+    score,
+    reason: reasons.join(". "),
+    url: eventUrl(event.id),
+  };
+}
+
 async function fetchMarketsForEvents(
   events: KambiEvent[]
 ): Promise<Map<number, MatchMarkets>> {
@@ -1507,6 +1741,10 @@ async function fetchMarketsForEvents(
             redCardYes: null,
             redCardNo: null,
             totalCardsOver: null,
+            totalCardsUnder: null as {
+              line: number;
+              odds: number;
+            } | null,
           });
         }
       })
@@ -1788,6 +2026,8 @@ export async function buildOddsetDayTip(opts?: {
 
   const candidates: OddsetCandidate[] = [];
   const candidates1x2: OddsetCandidate[] = [];
+  const candidatesRedCard: OddsetCandidate[] = [];
+  const candidatesYellowCards: OddsetCandidate[] = [];
   for (const ev of toAnalyze) {
     const m = markets.get(ev.id);
     if (!m) continue;
@@ -1827,6 +2067,12 @@ export async function buildOddsetDayTip(opts?: {
       }
       candidates1x2.push(c1);
     }
+
+    const cRed = buildRedCardCandidate(ev, m);
+    if (cRed) candidatesRedCard.push(cRed);
+
+    const cYellow = buildYellowCardsCandidate(ev, m);
+    if (cYellow) candidatesYellowCards.push(cYellow);
   }
 
   const candidatesHockey1x2: OddsetCandidate[] = [];
@@ -1863,9 +2109,16 @@ export async function buildOddsetDayTip(opts?: {
   };
   sortCandidates(candidates);
   sortCandidates(candidates1x2);
+  sortCandidates(candidatesRedCard);
+  sortCandidates(candidatesYellowCards);
   sortCandidates(candidatesHockey1x2);
   const selected = selectUniquePicks(candidates, PICKS_PER_DAY);
   const selected1x2 = selectUniquePicks(candidates1x2, PICKS_PER_DAY);
+  const selectedRedCard = selectUniquePicks(candidatesRedCard, PICKS_CARDS);
+  const selectedYellowCards = selectUniquePicks(
+    candidatesYellowCards,
+    PICKS_CARDS
+  );
   const hockeyPick = selectHockey9ForMinPayout(
     candidatesHockey1x2,
     PICKS_HOCKEY_1X2
@@ -1876,6 +2129,8 @@ export async function buildOddsetDayTip(opts?: {
   await rememberOddsetTips([
     ...selected,
     ...selected1x2,
+    ...selectedRedCard,
+    ...selectedYellowCards,
     ...selectedHockey1x2,
   ]);
   const tracked = await settleOddsetTips();
@@ -1889,6 +2144,10 @@ export async function buildOddsetDayTip(opts?: {
     candidates: candidates.slice(0, 12),
     selected1x2,
     candidates1x2: candidates1x2.slice(0, 12),
+    selectedRedCard,
+    candidatesRedCard: candidatesRedCard.slice(0, 12),
+    selectedYellowCards,
+    candidatesYellowCards: candidatesYellowCards.slice(0, 12),
     selectedHockey1x2,
     candidatesHockey1x2: candidatesHockey1x2.slice(0, 18),
     tracked,
@@ -1896,8 +2155,11 @@ export async function buildOddsetDayTip(opts?: {
     analyzedCount: toAnalyze.length + hockeyPp.analyzedCount,
     eligibleCount: candidates.length,
     eligible1x2Count: candidates1x2.length,
+    eligibleRedCardCount: candidatesRedCard.length,
+    eligibleYellowCardsCount: candidatesYellowCards.length,
     eligibleHockey1x2Count: candidatesHockey1x2.length,
     picksPerDay: PICKS_PER_DAY,
+    picksCards: PICKS_CARDS,
     picksHockey1x2: PICKS_HOCKEY_1X2,
     hockeyAlerts,
     hockey9EstimatedPayoutKr: hockeyPick.estimate.highKr,
@@ -1910,19 +2172,20 @@ export async function buildOddsetDayTip(opts?: {
       lessons: learningAfter.lessons.slice(0, 12),
     },
     rules: [
-      `${PICKS_PER_DAY} unika Oddset Över 1,5 + ${PICKS_PER_DAY} unika fotboll-1X2 + ${PICKS_HOCKEY_1X2} unika Hockey · 1X2 som går att spela nu.`,
+      `${PICKS_PER_DAY} Över 1,5 + ${PICKS_PER_DAY} fotboll-1X2 + ${PICKS_CARDS} rött kort + ${PICKS_CARDS} antal gula kort + ${PICKS_HOCKEY_1X2} Hockey · 1X2.`,
       `Fönster fotboll: ${windowNote}.`,
       `Fönster ishockey: ${hockeyWindowNote}.`,
       "Bara matcher som inte startat ännu (för nya tips).",
       `Tipsen ligger kvar på sidan ${ODDSET_TIP_RETENTION_HOURS} timmar.`,
-      "Efter slutsignal: Över 1,5 = ≥2 mål; 1X2 = tippad utgång rätt.",
+      "Efter slutsignal: Över 1,5 = ≥2 mål; 1X2 = tippad utgång; rött kort = ≥1 rött; antal kort = gula (+röda) över linjen.",
       "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1.",
+      "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",
+      "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
       `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter (100 kr-rad × oddsprodukt).`,
       "Lågmålskontroll: Ö1,5 ensamt räcker inte – Ö/U-stege, xG, P(≤1 mål), Under 2,5, BTTS och kryss måste stödja öppet spel.",
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",
       "Efter varje avgjort tips lär sig analysen varför det gick rätt/fel och justerar nästa urval automatiskt.",
       `Sannolikhetsgolv Ö1,5: ≥${Math.round(minProb * 100)}% (höjs efter övertygade missar).`,
-      "Rivalitet/derby och rött-kort-marknad analyseras som extrakontext (fotboll).",
       `Sista kollen ${preCloseMinutes()} min före avspark: tips ställs om efter färska odds. Uppdateras även när resultat kommer in.`,
     ],
     disclaimer:

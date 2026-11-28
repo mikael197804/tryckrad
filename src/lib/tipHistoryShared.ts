@@ -25,8 +25,16 @@ export type HistoryPick = {
   description: string;
   home: string;
   away: string;
-  market: "1x2" | "over_1_5" | "over_2_5" | "mal" | "atg_win" | "atg_twin";
-  /** T.ex. ["1","X"], ["over_1_5"], ["mal"] eller startnr ["2","4"]. */
+  market:
+    | "1x2"
+    | "over_1_5"
+    | "over_2_5"
+    | "red_card"
+    | "yellow_cards"
+    | "mal"
+    | "atg_win"
+    | "atg_twin";
+  /** T.ex. ["1","X"], ["over_1_5"], ["red_card"], ["mal"] eller startnr ["2","4"]. */
   pick: string[];
   kickoff: string | null;
   drawNumber: number | null;
