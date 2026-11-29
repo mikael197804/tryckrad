@@ -1504,6 +1504,36 @@ function build1x2Candidate(
     );
   }
 
+  // Lågt-block-/skrällfälla: ultrakort hemmfavorit när bortlaget jagar poäng
+  // (Madrid 1–2 Alavés: 74% boll, 24 skott, två försvarsmissar + rött sent)
+  let lowBlockTrapCut = 0;
+  const lowBlockTrap =
+    sport === "football" &&
+    pick === fav &&
+    favIsHome &&
+    favOdds < 1.4 &&
+    (awayTable?.comfort === "fighting" ||
+      awayTable?.comfort === "mid" ||
+      (homeTable?.rankGapToOpponent != null &&
+        homeTable.rankGapToOpponent >= 6));
+  if (lowBlockTrap) {
+    lowBlockTrapCut =
+      profile.family === "spain" || profile.family === "italy" ? 14 : 8;
+    confidence = Math.max(52, confidence - 10);
+    reasons.push(
+      `Skrällrisk/lågt block: ultrakort ${fav} @ ${favOdds
+        .toFixed(2)
+        .replace(".", ",")} mot poängjagande bortasida – dominans ≠ seger`
+    );
+    // Hellre inte tippa ultrakort 1 i La Liga/Serie A-fällan
+    if (
+      (profile.family === "spain" || profile.family === "italy") &&
+      favOdds < 1.32
+    ) {
+      return null;
+    }
+  }
+
   reasons.unshift(profile.note);
   if (sport === "hockey") {
     reasons.unshift("Ishockey · 1X2 ordinarie tid (X efter 60 min)");
@@ -1539,6 +1569,7 @@ function build1x2Candidate(
   if (equalizer.level === "strong" && pick !== "X") score += 4;
   if (equalizer.warnings.length) score -= equalizer.warnings.length * 5;
   score -= shortPen * 0.35;
+  score -= lowBlockTrapCut;
 
   if (sport === "hockey") {
     const hr = hockeyLeagueRank(league, country);
