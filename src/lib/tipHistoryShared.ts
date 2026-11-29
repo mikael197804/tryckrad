@@ -128,14 +128,14 @@ export type TipHistoryResponse = {
   };
 };
 
-/** Pågående / live tips: synliga 48 h efter kickoff/tipp. */
-export const TIP_HISTORY_PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+/** Pågående / live tips: synliga 24 h efter kickoff/tipp. */
+export const TIP_HISTORY_PENDING_RETENTION_MS = 24 * 60 * 60 * 1000;
 /** Avgjorda tips (rätt/fel): sparas 14 dagar för statistik. */
 export const TIP_HISTORY_SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 /** Bakåtkompatibelt alias – UI visar främst settled-fönstret. */
 export const TIP_HISTORY_RETENTION_MS = TIP_HISTORY_SETTLED_RETENTION_MS;
 export const TIP_HISTORY_RETENTION_HOURS = 14 * 24;
-export const TIP_HISTORY_PENDING_HOURS = 48;
+export const TIP_HISTORY_PENDING_HOURS = 24;
 export const TIP_HISTORY_SETTLED_DAYS = 14;
 
 /**

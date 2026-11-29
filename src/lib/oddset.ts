@@ -2318,7 +2318,7 @@ export async function buildOddsetDayTip(opts?: {
       `Fönster fotboll: ${windowNote}.`,
       `Fönster ishockey: ${hockeyWindowNote}.`,
       "Bara matcher som inte startat ännu (för nya tips).",
-      `Pågående tips syns ~${ODDSET_TIP_RETENTION_HOURS} h; avgjorda sparas 14 dagar i Resultat med vinst/förlust-statistik.`,
+      `Pågående tips syns ${ODDSET_TIP_RETENTION_HOURS} h; avgjorda sparas 14 dagar i Resultat med vinst/förlust-statistik.`,
       "Efter slutsignal: Över 1,5 = ≥2 mål; 1X2 = tippad utgång; rött kort = ≥1 rött; antal kort = gula (+röda) över linjen.",
       "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1.",
       "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",

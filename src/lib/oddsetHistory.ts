@@ -18,8 +18,8 @@ export type OddsetTrackedTip = OddsetCandidate & {
   resultNote: string | null;
 };
 
-/** Pågående tips: 48 h. Avgjorda: 14 dagar (statistik). */
-const PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+/** Pågående tips: 24 h. Avgjorda: 14 dagar (statistik). */
+const PENDING_RETENTION_MS = 24 * 60 * 60 * 1000;
 const SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const STORE_PATH = path.join("/tmp", "mikaels-oddset-history.json");
 
@@ -147,7 +147,7 @@ function toTracked(
   };
 }
 
-/** Spara/uppdatera tips (pågående 48 h, avgjorda 14 dagar). */
+/** Spara/uppdatera tips (pågående 24 h, avgjorda 14 dagar). */
 export async function rememberOddsetTips(
   selected: OddsetCandidate[],
   tippedAt = new Date().toISOString()
@@ -381,5 +381,5 @@ export async function listTrackedOddsetTips(): Promise<OddsetTrackedTip[]> {
   );
 }
 
-/** UI: pågående tips ~48 h (avgjorda sparas 14 dagar i resultat). */
-export const ODDSET_TIP_RETENTION_HOURS = 48;
+/** UI: pågående tips 24 h (avgjorda sparas 14 dagar i resultat). */
+export const ODDSET_TIP_RETENTION_HOURS = 24;

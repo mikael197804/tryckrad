@@ -10,7 +10,7 @@ import type { HistoryPick, HistoryProduct } from "./tipHistoryShared";
  */
 
 const STORE_PATH = path.join("/tmp", "mikaels-daily192-history.json");
-const PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+const PENDING_RETENTION_MS = 24 * 60 * 60 * 1000;
 const SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DAILY_PRODUCTS = new Set<HistoryProduct>(["powerplay", "topptipset"]);

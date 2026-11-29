@@ -19,7 +19,7 @@ function parseRowPrice(value: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1;
 }
 
-const RESULT_KEEP_MS = 8 * 60 * 60 * 1000;
+const RESULT_KEEP_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Visa omgångar som fortfarande går att tippa, eller nyligen stängda
