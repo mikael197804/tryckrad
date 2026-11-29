@@ -41,6 +41,7 @@ import {
   estimateHockey9PayoutRange,
   estimatePayoutForFixedOutcomes,
   estimatePayoutRange,
+  estimatePayoutRangeWithFixed,
   systemRowCount,
 } from "../lib/poolPayout";
 import type {
@@ -3683,13 +3684,48 @@ function MyCouponView({
     [product, draw.matches, draw.netSale, draw.rowPrice, pathOutcomes]
   );
 
-  // Efter lås följer utdelningen simulerade 1X2; innan dess tippets spann.
+  /** Lägsta–högsta utdelning: FT/låsta utfall + tippets gardering på resten. */
+  const payoutSpan = useMemo(() => {
+    const fixedByEvent: Record<number, Outcome | ""> = {};
+    for (const m of draw.matches) {
+      if (m.facit?.status === "ft" && m.facit.outcome) {
+        fixedByEvent[m.eventNumber] = m.facit.outcome;
+        continue;
+      }
+      if (locked) {
+        const user = facitByEvent[m.eventNumber];
+        if (user === "1" || user === "X" || user === "2") {
+          fixedByEvent[m.eventNumber] = user;
+        }
+      }
+    }
+    return estimatePayoutRangeWithFixed({
+      product,
+      matches: draw.matches,
+      tipPicks: picks,
+      fixedByEvent,
+      netSale: draw.netSale,
+      rowPrice: draw.rowPrice,
+    });
+  }, [
+    product,
+    draw.matches,
+    draw.netSale,
+    draw.rowPrice,
+    picks,
+    locked,
+    facitByEvent,
+  ]);
+
+  // Efter lås: mittvärde av aktuell väg; alltid visa spann separat.
   const realisticPayoutKr = locked
     ? pathPayout.estimatedKr || pathPayout.folkBasedKr || pathPayout.highKr
     : product === "topptipset" || product === "powerplay"
-      ? payout.estimatedKr || payout.folkBasedKr || payout.highKr
-      : payout.highKr;
+      ? payoutSpan.estimatedKr || payoutSpan.folkBasedKr || payoutSpan.highKr
+      : payoutSpan.highKr;
   const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
+  const spanLowKr = Math.min(payoutSpan.lowKr, payoutSpan.highKr);
+  const spanHighKr = Math.max(payoutSpan.lowKr, payoutSpan.highKr);
 
   const correction = useMemo(() => {
     let won = 0;
@@ -3803,22 +3839,49 @@ function MyCouponView({
           <div
             className="coupon-hit"
             style={{
-              color:
-                (locked ? pathPayout.meetsMin : payout.meetsMin)
-                  ? "rgba(120, 220, 160, 0.95)"
-                  : "rgba(240, 180, 100, 0.95)",
+              color: payoutSpan.meetsMin
+                ? "rgba(120, 220, 160, 0.95)"
+                : "rgba(240, 180, 100, 0.95)",
             }}
-            title={locked ? pathPayout.note : payout.note}
+            title={payoutSpan.note}
           >
             utdelning ~
             {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
           </div>
-          <div className="coupon-hit" style={{ opacity: 0.75 }}>
-            {locked
-              ? "följer dina 1X2-utfall"
-              : `spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr`}
+        </div>
+      </div>
+
+      <div className="my-coupon-payout-span" title={payoutSpan.note}>
+        <div className="my-coupon-payout-span-label">
+          Utdelning vid 8 rätt (estimat)
+        </div>
+        <div className="my-coupon-payout-span-row">
+          <div className="my-coupon-payout-span-side">
+            <span className="my-coupon-payout-span-tag">Från</span>
+            <span className="my-coupon-payout-span-sum">
+              {Math.round(spanLowKr).toLocaleString("sv-SE")} kr
+            </span>
+            <span className="my-coupon-payout-span-hint">lägsta</span>
+          </div>
+          <div className="my-coupon-payout-span-sep" aria-hidden>
+            →
+          </div>
+          <div className="my-coupon-payout-span-side">
+            <span className="my-coupon-payout-span-tag">Till</span>
+            <span className="my-coupon-payout-span-sum">
+              {Math.round(spanHighKr).toLocaleString("sv-SE")} kr
+            </span>
+            <span className="my-coupon-payout-span-hint">högsta</span>
           </div>
         </div>
+        <p className="my-coupon-payout-span-note">
+          {draw.netSale
+            ? `Oms ${String(draw.netSale).replace(",00", "")} kr · 70 % till 8-rätt. `
+            : ""}
+          Spannet följer tippets gardering
+          {locked ? " + dina 1X2 på kvarvarande" : ""}
+          {" "}(klara matcher är låsta).
+        </p>
       </div>
 
       <div className="my-coupon-winbox">
@@ -3835,9 +3898,9 @@ function MyCouponView({
           {correction.currentWinKr != null
             ? `${Math.round(correction.currentWinKr).toLocaleString("sv-SE")} kr`
             : correction.stillPossible
-              ? `Pågår · ~${Math.round(correction.potentialKr).toLocaleString(
-                  "sv-SE"
-                )} kr`
+              ? `Pågår · ${Math.round(spanLowKr).toLocaleString("sv-SE")}–${Math.round(
+                  spanHighKr
+                ).toLocaleString("sv-SE")} kr`
               : "0 kr"}
         </div>
         <div className="my-coupon-winbox-meta">
@@ -3845,15 +3908,16 @@ function MyCouponView({
           {correction.live > 0 ? ` · ${correction.live} live` : ""}
           {correction.pending > 0 ? ` · ${correction.pending} kvar` : ""}
           {" · "}behöver {correction.winNeed}/{correction.total}
-          {locked
-            ? ` · utdelning ${Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr`
-            : ""}
+          {` · spann ${Math.round(spanLowKr).toLocaleString("sv-SE")}–${Math.round(
+            spanHighKr
+          ).toLocaleString("sv-SE")} kr`}
         </div>
       </div>
 
       <div className="my-coupon-payout-edit">
         <label htmlFor={`payout-${product}-${draw.drawNumber}`}>
-          Utdelning (kr){locked ? " – uppdateras när du trycker 1X2" : ""}
+          Egen utdelning (kr)
+          {locked ? " – annars används spannet/estimatet" : ""}
         </label>
         <div className="my-coupon-payout-row">
           <input

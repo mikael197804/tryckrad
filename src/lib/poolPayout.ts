@@ -360,6 +360,54 @@ export function estimatePayoutForFixedOutcomes(args: {
   });
 }
 
+/**
+ * Utdelningsspann lägsta–högsta för tippet, med låsta utfall på klara matcher.
+ * Kvarvarande matcher använder tippets gardering (låg/hög oddsväg).
+ * Används i rättningsmall (t.ex. Topptipset Europa) för "från … till …".
+ */
+export function estimatePayoutRangeWithFixed(args: {
+  product: string;
+  matches: MatchAnalysis[];
+  tipPicks: SystemPick[];
+  /** Klara/simulerade utfall som redan är låsta (FT eller användarens 1X2). */
+  fixedByEvent?: Record<number, Outcome | "">;
+  netSale: string | number | null | undefined;
+  rowPrice: number;
+}): MaxPayoutEstimate {
+  const tipByEvent = new Map(
+    args.tipPicks.map((p) => [p.eventNumber, p] as const)
+  );
+  const picks: SystemPick[] = args.matches.map((m) => {
+    const fixed = args.fixedByEvent?.[m.eventNumber];
+    const tip = tipByEvent.get(m.eventNumber);
+    if (fixed === "1" || fixed === "X" || fixed === "2") {
+      return {
+        eventNumber: m.eventNumber,
+        description: m.description,
+        outcomes: [fixed],
+        cover: "enkel" as const,
+        reason: `låst ${fixed}`,
+      };
+    }
+    const outcomes =
+      tip?.outcomes?.length ? tip.outcomes : (["1"] as Outcome[]);
+    return {
+      eventNumber: m.eventNumber,
+      description: m.description,
+      outcomes: [...outcomes],
+      cover: coverFromOutcomes(outcomes),
+      reason: tip?.reason || "tipp",
+    };
+  });
+  return estimateMaxPayout({
+    product: args.product,
+    matches: args.matches,
+    picks,
+    netSale: args.netSale,
+    rowPrice: args.rowPrice,
+  });
+}
+
 export function coverFromOutcomes(
   outcomes: Outcome[]
 ): "enkel" | "halv" | "hel" {
