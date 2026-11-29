@@ -6975,12 +6975,14 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`product-btn ${product === "mallar" ? "active" : ""}`}
+            className={`product-btn mallar-launch ${
+              product === "mallar" ? "active" : ""
+            }`}
             onClick={() => switchProduct("mallar")}
             title="Alla rättningsmallar (8+ rätt)"
           >
             <span className="btn-label-full">Mallar</span>
-            <span className="btn-label-short">Mall</span>
+            <span className="btn-label-short">Mallar</span>
           </button>
           {authUser?.isOwner && (
             <a

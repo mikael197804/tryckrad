@@ -618,6 +618,19 @@ a.product-btn:hover {
   cursor: not-allowed;
 }
 
+.product-btn.mallar-launch {
+  border-color: rgba(120, 220, 160, 0.65);
+  color: #9dffc4;
+  background: rgba(28, 80, 52, 0.45);
+  font-weight: 700;
+}
+
+.product-btn.mallar-launch.active {
+  border-color: rgba(140, 240, 180, 0.9);
+  background: rgba(40, 110, 70, 0.55);
+  color: #c8ffe0;
+}
+
 .history-overlay {
   position: fixed;
   inset: 0;
