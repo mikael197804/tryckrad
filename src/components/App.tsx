@@ -22,6 +22,7 @@ import type {
 import {
   isFutureHistoryPick,
   isWithinHistoryRetention,
+  systemWinThreshold,
   TIP_HISTORY_PENDING_HOURS,
   TIP_HISTORY_SETTLED_DAYS,
   TIP_HISTORY_RETENTION_HOURS,
@@ -2269,31 +2270,115 @@ function payoutSpanLabel(system: {
 }
 
 const MY_ROW_STORAGE_PREFIX = "mikaels-my-row-v1:";
+const MY_ROW_STORAGE_V2_PREFIX = "mikaels-my-row-v2:";
+
+type MyRowPersisted = {
+  outcomes: Record<number, Outcome[]>;
+  locked: boolean;
+  /** Användarens facit per match (simulerat eller ifyllt). */
+  facit: Record<number, Outcome | "">;
+  /** Manuell utdelning (kr) för fullträff – tom = använd estimat. */
+  payoutOverrideKr: number | null;
+};
 
 function myRowStorageKey(product: string, drawNumber: number): string {
   return `${MY_ROW_STORAGE_PREFIX}${product}:${drawNumber}`;
+}
+
+function myRowStorageKeyV2(product: string, drawNumber: number): string {
+  return `${MY_ROW_STORAGE_V2_PREFIX}${product}:${drawNumber}`;
+}
+
+function parseOutcomeList(v: unknown): Outcome[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((o): o is Outcome => o === "1" || o === "X" || o === "2");
+}
+
+function loadMyRowState(
+  product: string,
+  drawNumber: number
+): MyRowPersisted | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const rawV2 = window.localStorage.getItem(
+      myRowStorageKeyV2(product, drawNumber)
+    );
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<MyRowPersisted>;
+      const outcomes: Record<number, Outcome[]> = {};
+      for (const [k, v] of Object.entries(parsed.outcomes || {})) {
+        const n = Number(k);
+        const outs = parseOutcomeList(v);
+        if (Number.isFinite(n) && outs.length) outcomes[n] = outs;
+      }
+      const facit: Record<number, Outcome | ""> = {};
+      for (const [k, v] of Object.entries(parsed.facit || {})) {
+        const n = Number(k);
+        if (!Number.isFinite(n)) continue;
+        facit[n] = v === "1" || v === "X" || v === "2" ? v : "";
+      }
+      return {
+        outcomes,
+        locked: Boolean(parsed.locked),
+        facit,
+        payoutOverrideKr:
+          typeof parsed.payoutOverrideKr === "number" &&
+          Number.isFinite(parsed.payoutOverrideKr)
+            ? parsed.payoutOverrideKr
+            : null,
+      };
+    }
+    // Legacy v1: bara outcomes
+    const raw = window.localStorage.getItem(myRowStorageKey(product, drawNumber));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, Outcome[]>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const outcomes: Record<number, Outcome[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      const n = Number(k);
+      const outs = parseOutcomeList(v);
+      if (Number.isFinite(n) && outs.length) outcomes[n] = outs;
+    }
+    if (!Object.keys(outcomes).length) return null;
+    return {
+      outcomes,
+      locked: false,
+      facit: {},
+      payoutOverrideKr: null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function loadMyRowOutcomes(
   product: string,
   drawNumber: number
 ): Record<number, Outcome[]> | null {
-  if (typeof window === "undefined") return null;
+  const state = loadMyRowState(product, drawNumber);
+  return state?.outcomes && Object.keys(state.outcomes).length
+    ? state.outcomes
+    : null;
+}
+
+function saveMyRowState(
+  product: string,
+  drawNumber: number,
+  state: MyRowPersisted
+): void {
+  if (typeof window === "undefined") return;
   try {
-    const raw = window.localStorage.getItem(myRowStorageKey(product, drawNumber));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Record<string, Outcome[]>;
-    if (!parsed || typeof parsed !== "object") return null;
-    const out: Record<number, Outcome[]> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      const n = Number(k);
-      if (!Number.isFinite(n) || !Array.isArray(v)) continue;
-      const outs = v.filter((o): o is Outcome => o === "1" || o === "X" || o === "2");
-      if (outs.length) out[n] = outs;
-    }
-    return Object.keys(out).length ? out : null;
+    window.localStorage.setItem(
+      myRowStorageKeyV2(product, drawNumber),
+      JSON.stringify(state)
+    );
+    // Behåll v1 i sync så äldre kod/Hockey inte tappas
+    window.localStorage.setItem(
+      myRowStorageKey(product, drawNumber),
+      JSON.stringify(state.outcomes)
+    );
   } catch {
-    return null;
+    // private mode / quota
   }
 }
 
@@ -2302,15 +2387,13 @@ function saveMyRowOutcomes(
   drawNumber: number,
   byEvent: Record<number, Outcome[]>
 ): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      myRowStorageKey(product, drawNumber),
-      JSON.stringify(byEvent)
-    );
-  } catch {
-    // private mode / quota
-  }
+  const prev = loadMyRowState(product, drawNumber);
+  saveMyRowState(product, drawNumber, {
+    outcomes: byEvent,
+    locked: prev?.locked ?? false,
+    facit: prev?.facit ?? {},
+    payoutOverrideKr: prev?.payoutOverrideKr ?? null,
+  });
 }
 
 function seedMyRowFromMatches(
@@ -2623,40 +2706,58 @@ function MyCouponView({
   product: Exclude<ProductKind, "oddset" | "hockey9">;
   seedSystem?: GeneratedSystem | null;
 }) {
-  const [byEvent, setByEvent] = useState<Record<number, Outcome[]>>(() => {
-    const saved = loadMyRowOutcomes(product, draw.drawNumber);
-    if (saved) {
-      const next: Record<number, Outcome[]> = {};
-      for (const m of draw.matches) {
-        next[m.eventNumber] = saved[m.eventNumber]?.length
-          ? [...saved[m.eventNumber]!]
+  const loadBoot = () => {
+    const saved = loadMyRowState(product, draw.drawNumber);
+    const seeded = seedMyRowFromMatches(draw.matches, seedSystem);
+    const outcomes: Record<number, Outcome[]> = {};
+    for (const m of draw.matches) {
+      outcomes[m.eventNumber] = saved?.outcomes[m.eventNumber]?.length
+        ? [...saved.outcomes[m.eventNumber]!]
+        : seeded[m.eventNumber]?.length
+          ? [...seeded[m.eventNumber]!]
           : ((m.pick?.length ? m.pick : ["1"]) as Outcome[]);
-      }
-      return next;
     }
-    return seedMyRowFromMatches(draw.matches, seedSystem);
+    return {
+      outcomes,
+      locked: saved?.locked ?? false,
+      facit: { ...(saved?.facit || {}) } as Record<number, Outcome | "">,
+      payoutOverrideKr: saved?.payoutOverrideKr ?? null,
+    };
+  };
+
+  const [byEvent, setByEvent] = useState<Record<number, Outcome[]>>(
+    () => loadBoot().outcomes
+  );
+  const [locked, setLocked] = useState(() => loadBoot().locked);
+  const [facitByEvent, setFacitByEvent] = useState<
+    Record<number, Outcome | "">
+  >(() => loadBoot().facit);
+  const [payoutOverrideKr, setPayoutOverrideKr] = useState<number | null>(
+    () => loadBoot().payoutOverrideKr
+  );
+  const [payoutInput, setPayoutInput] = useState(() => {
+    const v = loadBoot().payoutOverrideKr;
+    return v != null ? String(v) : "";
   });
 
   useEffect(() => {
-    const saved = loadMyRowOutcomes(product, draw.drawNumber);
-    setByEvent(
-      saved
-        ? (() => {
-            const next: Record<number, Outcome[]> = {};
-            for (const m of draw.matches) {
-              next[m.eventNumber] = saved[m.eventNumber]?.length
-                ? [...saved[m.eventNumber]!]
-                : ((m.pick?.length ? m.pick : ["1"]) as Outcome[]);
-            }
-            return next;
-          })()
-        : seedMyRowFromMatches(draw.matches, seedSystem)
-    );
-  }, [product, draw.drawNumber]); // eslint-disable-line react-hooks/exhaustive-deps -- seed only on draw change
+    const b = loadBoot();
+    setByEvent(b.outcomes);
+    setLocked(b.locked);
+    setFacitByEvent(b.facit);
+    setPayoutOverrideKr(b.payoutOverrideKr);
+    setPayoutInput(b.payoutOverrideKr != null ? String(b.payoutOverrideKr) : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seed only on draw change
+  }, [product, draw.drawNumber]);
 
   useEffect(() => {
-    saveMyRowOutcomes(product, draw.drawNumber, byEvent);
-  }, [product, draw.drawNumber, byEvent]);
+    saveMyRowState(product, draw.drawNumber, {
+      outcomes: byEvent,
+      locked,
+      facit: facitByEvent,
+      payoutOverrideKr,
+    });
+  }, [product, draw.drawNumber, byEvent, locked, facitByEvent, payoutOverrideKr]);
 
   const picks: SystemPick[] = useMemo(
     () =>
@@ -2695,14 +2796,96 @@ function MyCouponView({
     [product, draw.matches, draw.netSale, draw.rowPrice, picks]
   );
 
+  const effectivePayoutKr = payoutOverrideKr ?? payout.highKr;
+
+  const resolveFacit = (
+    m: MatchAnalysis
+  ): {
+    outcome: Outcome | null;
+    source: "ft" | "user" | "live" | "none";
+    label: string;
+  } => {
+    if (m.facit?.status === "ft" && m.facit.outcome) {
+      return {
+        outcome: m.facit.outcome,
+        source: "ft",
+        label: `FT ${m.facit.homeGoals}–${m.facit.awayGoals}`,
+      };
+    }
+    const user = facitByEvent[m.eventNumber];
+    if (user === "1" || user === "X" || user === "2") {
+      return { outcome: user, source: "user", label: "Ditt facit" };
+    }
+    if (m.facit?.status === "live" && m.facit.outcome) {
+      return {
+        outcome: m.facit.outcome,
+        source: "live",
+        label: `Live ${m.facit.homeGoals}–${m.facit.awayGoals}`,
+      };
+    }
+    return { outcome: null, source: "none", label: "Ej klar" };
+  };
+
+  const correction = useMemo(() => {
+    let won = 0;
+    let lost = 0;
+    let live = 0;
+    let pending = 0;
+    for (const m of draw.matches) {
+      const tip = byEvent[m.eventNumber] || [];
+      const { outcome, source } = resolveFacit(m);
+      if (source === "live") {
+        live += 1;
+        continue;
+      }
+      if (!outcome) {
+        pending += 1;
+        continue;
+      }
+      if (tip.includes(outcome)) won += 1;
+      else lost += 1;
+    }
+    const total = draw.matches.length;
+    const need = systemWinThreshold(product as HistoryProduct, total);
+    const winNeed =
+      (product === "stryktipset" || product === "europatipset") && total >= 12
+        ? Math.max(1, total - 3)
+        : need;
+    const stillPossible =
+      won + pending + live >= winNeed && lost <= total - winNeed;
+    const systemDone = pending + live === 0;
+    const systemWon = systemDone && won >= winNeed;
+    const systemLost = !stillPossible || (systemDone && won < winNeed);
+    const currentWinKr = systemWon
+      ? effectivePayoutKr
+      : systemLost
+        ? 0
+        : null;
+    return {
+      won,
+      lost,
+      live,
+      pending,
+      total,
+      winNeed,
+      stillPossible,
+      systemWon,
+      systemLost,
+      currentWinKr,
+      potentialKr: stillPossible ? effectivePayoutKr : 0,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draw.matches, byEvent, facitByEvent, product, effectivePayoutKr]);
+
   const toggle = (eventNumber: number, outcome: Outcome) => {
+    if (locked) return;
     setByEvent((prev) => {
       const cur = prev[eventNumber] || [];
       const has = cur.includes(outcome);
       let next: Outcome[];
       if (has) {
         next = cur.filter((o) => o !== outcome);
-        if (!next.length) next = [outcome]; // minst ett tecken
+        if (!next.length) next = [outcome];
       } else {
         next = (["1", "X", "2"] as Outcome[]).filter(
           (o) => o === outcome || cur.includes(o)
@@ -2712,11 +2895,21 @@ function MyCouponView({
     });
   };
 
+  const setFacit = (eventNumber: number, outcome: Outcome | "") => {
+    setFacitByEvent((prev) => {
+      const cur = prev[eventNumber] || "";
+      if (cur === outcome) return { ...prev, [eventNumber]: "" };
+      return { ...prev, [eventNumber]: outcome };
+    });
+  };
+
   const resetToSeed = () => {
+    if (locked) return;
     setByEvent(seedMyRowFromMatches(draw.matches, seedSystem));
   };
 
   const clearToSingles = () => {
+    if (locked) return;
     const next: Record<number, Outcome[]> = {};
     for (const m of draw.matches) {
       const pick = (m.pick?.length ? m.pick[0] : "1") as Outcome;
@@ -2725,14 +2918,28 @@ function MyCouponView({
     setByEvent(next);
   };
 
+  const applyOfficialFacit = () => {
+    setFacitByEvent((prev) => {
+      const next = { ...prev };
+      for (const m of draw.matches) {
+        if (m.facit?.status === "ft" && m.facit.outcome) {
+          next[m.eventNumber] = m.facit.outcome;
+        }
+      }
+      return next;
+    });
+  };
+
+  const clearUserFacit = () => setFacitByEvent({});
+
   return (
     <div className="coupon rise my-coupon">
       <div className="coupon-head">
         <div>
-          <h3>Min rad</h3>
+          <h3>Min rad · rättningsmall</h3>
           <div style={{ color: "rgba(223,247,234,0.75)", fontSize: "0.85rem" }}>
-            Tryck 1/X/2 för att tippa och gardera. Spannet visar lägsta–högsta
-            beräknad utdelning vid fullträff (odds × omsättning).
+            Fyll i tippet, lås raden, sätt facit per match och justera utdelning
+            för att se vinst beroende på hur matcherna går.
           </div>
         </div>
         <div className="coupon-cost">
@@ -2755,19 +2962,150 @@ function MyCouponView({
         </div>
       </div>
 
+      <div className="my-coupon-winbox">
+        <div className="my-coupon-winbox-label">Din totala vinst just nu</div>
+        <div
+          className={`my-coupon-winbox-value${
+            correction.currentWinKr != null && correction.currentWinKr > 0
+              ? " won"
+              : correction.systemLost
+                ? " lost"
+                : " live"
+          }`}
+        >
+          {correction.currentWinKr != null
+            ? `${Math.round(correction.currentWinKr).toLocaleString("sv-SE")} kr`
+            : correction.stillPossible
+              ? `Pågår · potentiellt ~${Math.round(
+                  correction.potentialKr
+                ).toLocaleString("sv-SE")} kr`
+              : "0 kr"}
+        </div>
+        <div className="my-coupon-winbox-meta">
+          {correction.won} rätt · {correction.lost} fel
+          {correction.live > 0 ? ` · ${correction.live} live` : ""}
+          {correction.pending > 0 ? ` · ${correction.pending} kvar` : ""}
+          {" · "}behöver {correction.winNeed}/{correction.total}
+        </div>
+      </div>
+
+      <div className="my-coupon-payout-edit">
+        <label htmlFor={`payout-${product}-${draw.drawNumber}`}>
+          Utdelning vid fullträff (kr)
+        </label>
+        <div className="my-coupon-payout-row">
+          <input
+            id={`payout-${product}-${draw.drawNumber}`}
+            type="text"
+            inputMode="decimal"
+            placeholder={`Estimat ${Math.round(payout.highKr).toLocaleString(
+              "sv-SE"
+            )}`}
+            value={payoutInput}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setPayoutInput(raw);
+              const n = Number(
+                String(raw).replace(/\s/g, "").replace(",", ".")
+              );
+              setPayoutOverrideKr(Number.isFinite(n) && n >= 0 ? n : null);
+            }}
+          />
+          <button
+            type="button"
+            className="system-btn"
+            onClick={() => {
+              setPayoutInput(String(Math.round(payout.highKr)));
+              setPayoutOverrideKr(Math.round(payout.highKr));
+            }}
+          >
+            Använd estimat
+          </button>
+          <button
+            type="button"
+            className="system-btn"
+            onClick={() => {
+              setPayoutInput("");
+              setPayoutOverrideKr(null);
+            }}
+          >
+            Rensa
+          </button>
+        </div>
+        <p className="panel-lead" style={{ margin: "0.35rem 0 0" }}>
+          Ändra utdelningen manuellt (t.ex. från Svenska Spel) för att se vad
+          raden ger när återstående matcher avgörs.
+        </p>
+      </div>
+
       <div className="my-coupon-actions">
-        <button type="button" className="system-btn" onClick={resetToSeed}>
+        <button
+          type="button"
+          className={`system-btn${locked ? " my-row-locked-btn" : ""}`}
+          onClick={() => setLocked((v) => !v)}
+        >
+          {locked ? "Lås upp tipprad" : "Lås tipprad"}
+        </button>
+        <button
+          type="button"
+          className="system-btn"
+          onClick={resetToSeed}
+          disabled={locked}
+        >
           Utgå från tips
         </button>
-        <button type="button" className="system-btn" onClick={clearToSingles}>
+        <button
+          type="button"
+          className="system-btn"
+          onClick={clearToSingles}
+          disabled={locked}
+        >
           Bara enklar
+        </button>
+        <button
+          type="button"
+          className="system-btn"
+          onClick={applyOfficialFacit}
+        >
+          Hämta officiellt facit
+        </button>
+        <button type="button" className="system-btn" onClick={clearUserFacit}>
+          Rensa facit
         </button>
       </div>
 
+      {locked && (
+        <p className="my-row-lock-note">
+          Tippraden är låst – 1X2 ändrar inte tippet. Sätt facit till vänster för
+          rättning / simulering.
+        </p>
+      )}
+
       {picks.map((p) => {
         const m = draw.matches.find((x) => x.eventNumber === p.eventNumber);
+        const resolved = m
+          ? resolveFacit(m)
+          : { outcome: null, source: "none" as const, label: "" };
+        const tipHit =
+          resolved.outcome != null && p.outcomes.includes(resolved.outcome);
+        const tipMiss =
+          resolved.source !== "live" &&
+          resolved.outcome != null &&
+          !p.outcomes.includes(resolved.outcome);
+        const rowClass = [
+          "coupon-row",
+          "my-coupon-correct-row",
+          resolved.source === "live" ? "facit-live" : "",
+          tipHit && resolved.source !== "live" ? "facit-hit" : "",
+          tipMiss ? "facit-miss" : "",
+          locked ? "is-locked" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const officialFt =
+          m?.facit?.status === "ft" && Boolean(m.facit.outcome);
         return (
-          <div className="coupon-row" key={p.eventNumber}>
+          <div className={rowClass} key={p.eventNumber}>
             <strong>{p.eventNumber}</strong>
             <div>
               <div>{p.description}</div>
@@ -2779,23 +3117,66 @@ function MyCouponView({
                     : `Enkel ${p.outcomes[0]}`}
                 {m?.odds
                   ? ` · odds ${[
-                      m.odds.one != null ? `1 ${String(m.odds.one).replace(".", ",")}` : null,
-                      m.odds.x != null ? `X ${String(m.odds.x).replace(".", ",")}` : null,
-                      m.odds.two != null ? `2 ${String(m.odds.two).replace(".", ",")}` : null,
+                      m.odds.one != null
+                        ? `1 ${String(m.odds.one).replace(".", ",")}`
+                        : null,
+                      m.odds.x != null
+                        ? `X ${String(m.odds.x).replace(".", ",")}`
+                        : null,
+                      m.odds.two != null
+                        ? `2 ${String(m.odds.two).replace(".", ",")}`
+                        : null,
                     ]
                       .filter(Boolean)
                       .join(" · ")}`
                   : ""}
+                {resolved.label ? ` · ${resolved.label}` : ""}
+              </div>
+              <div className="my-coupon-facit-row">
+                <span className="my-coupon-facit-label">Facit</span>
+                {(["1", "X", "2"] as Outcome[]).map((o) => {
+                  const on =
+                    resolved.outcome === o &&
+                    (resolved.source === "user" ||
+                      resolved.source === "ft" ||
+                      resolved.source === "live");
+                  return (
+                    <button
+                      key={`f-${o}`}
+                      type="button"
+                      className={`mark mark-btn facit-mark${
+                        on ? " filled" : ""
+                      }${resolved.source === "live" && on ? " live" : ""}${
+                        resolved.source === "ft" && on ? " ft" : ""
+                      }`}
+                      disabled={officialFt}
+                      aria-pressed={on}
+                      aria-label={`Facit match ${p.eventNumber} ${o}`}
+                      onClick={() => {
+                        if (officialFt) return;
+                        setFacit(p.eventNumber, o);
+                      }}
+                    >
+                      {o}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="coupon-marks">
+            <div
+              className="coupon-marks"
+              title={locked ? "Tipprad låst" : undefined}
+            >
               {(["1", "X", "2"] as Outcome[]).map((o) => (
                 <button
                   key={o}
                   type="button"
-                  className={`mark mark-btn ${p.outcomes.includes(o) ? "filled" : ""}`}
+                  className={`mark mark-btn ${
+                    p.outcomes.includes(o) ? "filled" : ""
+                  }`}
                   aria-pressed={p.outcomes.includes(o)}
                   aria-label={`Match ${p.eventNumber} tecken ${o}`}
+                  disabled={locked}
                   onClick={() => toggle(p.eventNumber, o)}
                 >
                   {o}
@@ -2823,10 +3204,11 @@ function MyCouponView({
           {picks.filter((p) => p.cover === "hel").length} hel ·{" "}
           {picks.filter((p) => p.cover === "halv").length} halv ·{" "}
           {picks.filter((p) => p.cover === "enkel").length} enkel
+          {locked ? " · tipprad låst" : ""}
         </span>
         <span>
-          Lägsta ~{payout.lowKr.toLocaleString("sv-SE")} kr · högsta ~
-          {payout.highKr.toLocaleString("sv-SE")} kr
+          Utdelning {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
+          {payoutOverrideKr != null ? " (manuell)" : " (estimat)"}
         </span>
       </div>
     </div>

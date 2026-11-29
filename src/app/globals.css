@@ -1707,6 +1707,173 @@ button.mark.mark-btn.filled:hover {
   margin: 0 0 0.75rem;
 }
 
+.my-coupon-winbox {
+  margin: 0 0 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  background: linear-gradient(
+    135deg,
+    rgba(18, 48, 36, 0.95),
+    rgba(28, 72, 52, 0.75)
+  );
+  border: 1px solid rgba(120, 220, 160, 0.28);
+  text-align: center;
+}
+
+.my-coupon-winbox-label {
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  color: rgba(223, 247, 234, 0.72);
+  margin-bottom: 0.25rem;
+}
+
+.my-coupon-winbox-value {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: rgba(223, 247, 234, 0.95);
+  line-height: 1.25;
+}
+
+.my-coupon-winbox-value.won {
+  color: rgba(120, 220, 160, 0.98);
+}
+
+.my-coupon-winbox-value.lost {
+  color: rgba(240, 140, 120, 0.95);
+}
+
+.my-coupon-winbox-value.live {
+  color: rgba(240, 200, 120, 0.95);
+}
+
+.my-coupon-winbox-meta {
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: rgba(223, 247, 234, 0.68);
+}
+
+.my-coupon-payout-edit {
+  margin: 0 0 0.85rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 10px;
+  background: rgba(223, 247, 234, 0.04);
+  border: 1px solid rgba(223, 247, 234, 0.1);
+}
+
+.my-coupon-payout-edit label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: rgba(223, 247, 234, 0.9);
+  margin-bottom: 0.4rem;
+}
+
+.my-coupon-payout-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.my-coupon-payout-row input {
+  flex: 1 1 8rem;
+  min-width: 7rem;
+  max-width: 14rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid rgba(223, 247, 234, 0.22);
+  background: rgba(8, 22, 16, 0.65);
+  color: rgba(223, 247, 234, 0.95);
+  font-size: 0.95rem;
+}
+
+.my-coupon-payout-row input:focus {
+  outline: 2px solid rgba(120, 220, 160, 0.45);
+  outline-offset: 1px;
+}
+
+.my-row-locked-btn {
+  border-color: rgba(120, 220, 160, 0.55) !important;
+  background: rgba(120, 220, 160, 0.18) !important;
+  color: rgba(180, 255, 210, 0.98) !important;
+}
+
+.my-row-lock-note {
+  margin: -0.35rem 0 0.75rem;
+  font-size: 0.8rem;
+  color: rgba(180, 255, 210, 0.85);
+}
+
+.my-coupon-facit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+}
+
+.my-coupon-facit-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(223, 247, 234, 0.55);
+  margin-right: 0.15rem;
+}
+
+button.mark.mark-btn.facit-mark {
+  min-width: 1.7rem;
+  height: 1.7rem;
+  font-size: 0.78rem;
+  opacity: 0.85;
+  border-style: dashed;
+}
+
+button.mark.mark-btn.facit-mark.filled {
+  opacity: 1;
+  border-style: solid;
+  background: rgba(120, 220, 160, 0.22);
+}
+
+button.mark.mark-btn.facit-mark.filled.live {
+  background: rgba(240, 180, 100, 0.28);
+  border-color: rgba(240, 180, 100, 0.7);
+}
+
+button.mark.mark-btn.facit-mark.filled.ft {
+  background: rgba(120, 220, 160, 0.35);
+  border-color: rgba(120, 220, 160, 0.85);
+}
+
+.coupon-row.my-coupon-correct-row.facit-hit {
+  background: rgba(40, 120, 80, 0.14);
+  border-left: 3px solid rgba(100, 230, 150, 0.75);
+  padding-left: 0.4rem;
+  margin-left: -0.25rem;
+}
+
+.coupon-row.my-coupon-correct-row.facit-miss {
+  background: rgba(120, 40, 35, 0.14);
+  border-left: 3px solid rgba(230, 110, 100, 0.7);
+  padding-left: 0.4rem;
+  margin-left: -0.25rem;
+}
+
+.coupon-row.my-coupon-correct-row.facit-live {
+  background: rgba(120, 80, 30, 0.12);
+  border-left: 3px solid rgba(240, 180, 100, 0.7);
+  padding-left: 0.4rem;
+  margin-left: -0.25rem;
+}
+
+.coupon-row.my-coupon-correct-row.is-locked .coupon-marks {
+  opacity: 0.72;
+}
+
+.coupon-row.my-coupon-correct-row.is-locked .coupon-marks .mark-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.9;
+}
+
 .my-row-remove {
   margin-left: 0.45rem;
   border: none;
