@@ -135,6 +135,10 @@ function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
   let started = 0;
   let firstKick = Number.POSITIVE_INFINITY;
   for (const m of matches) {
+    const start = Date.parse(m.matchStart);
+    // Räkna alltid tidigaste avspark (t.ex. 15:05), även om matchen redan är FT
+    if (Number.isFinite(start) && start < firstKick) firstKick = start;
+
     if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
       finished += 1;
       started += 1;
@@ -144,11 +148,7 @@ function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
       started += 1;
       continue;
     }
-    const start = Date.parse(m.matchStart);
-    if (Number.isFinite(start)) {
-      if (start < firstKick) firstKick = start;
-      if (start <= now) started += 1;
-    }
+    if (Number.isFinite(start) && start <= now) started += 1;
   }
   if (finished >= matches.length) return false;
 
@@ -160,7 +160,7 @@ function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
     ? stockholmDayKey(firstKick)
     : null;
 
-  // Tippstängd / Spelas nu
+  // Tippstängd / Spelas nu (matcher har startat, t.ex. 15:05)
   if (state === "Closed") return true;
   if (Number.isFinite(closeMs) && closeMs <= now) return true;
   if (started > 0) return true;
@@ -170,6 +170,21 @@ function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
     return true;
   }
   return false;
+}
+
+/** Tidigaste avspark på kupongen (Stockholm), t.ex. "15:05". */
+function firstKickoffClock(draw: DrawBundle): string | null {
+  let first = Number.POSITIVE_INFINITY;
+  for (const m of draw.matches || []) {
+    const start = Date.parse(m.matchStart);
+    if (Number.isFinite(start) && start < first) first = start;
+  }
+  if (!Number.isFinite(first)) return null;
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Stockholm",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(first));
 }
 
 function isHockeyTipOngoingForMall(
@@ -1644,11 +1659,13 @@ function MallarHubView() {
                 : draw.productName && draw.productName !== meta.label
                   ? draw.productName
                   : meta.label;
+            const kick = firstKickoffClock(draw);
+            const kickNote = kick ? ` · avspark från ${kick}` : "";
             next.push({
               kind: "draw",
               key: `${meta.id}:${draw.apiSlug || meta.id}:${draw.drawNumber}`,
               product: meta.id,
-              label: `${name} · #${draw.drawNumber}${sale}`,
+              label: `${name} · #${draw.drawNumber}${sale}${kickNote}`,
               need: meta.need,
               draw,
               ...prog,
@@ -3948,6 +3965,7 @@ function MyCouponView({
             <div>
               <div>{p.description}</div>
               <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>
+                {m?.matchStart ? `${fmtCloseLabel(m.matchStart)} · ` : ""}
                 {locked ? "Tipp " : ""}
                 {p.cover === "hel"
                   ? "Helgardering"

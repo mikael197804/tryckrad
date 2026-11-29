@@ -548,22 +548,60 @@ async function fetchRelatedTopptipsetDraws(
 }
 
 /**
+ * Direkt sondering av Topptipset Extra/Stryk (egna drawNumber-serier).
+ * Säkrar kuponger som redan startat (t.ex. avspark 15:05) även om
+ * Europa/Stryk-listan tillfälligt saknar tippstängd förälder.
+ */
+async function fetchCouponFamilyTopptipsetDraws(
+  opts?: { compact?: boolean }
+): Promise<RawDraw[]> {
+  const families: { slug: string; seeds: number[] }[] = [
+    { slug: "topptipsetextra", seeds: [1950, 1900, 1888, 1880, 1850, 1800] },
+    { slug: "topptipsetstryk", seeds: [1050, 1000, 990, 950, 900] },
+  ];
+  const back = opts?.compact ? 4 : 10;
+  const ahead = opts?.compact ? 1 : 2;
+  const found: RawDraw[] = [];
+
+  for (const fam of families) {
+    const latest = await findLatestParentDrawNumber(fam.slug, fam.seeds);
+    if (latest == null) continue;
+    const numbers: number[] = [];
+    for (
+      let n = Math.max(1, latest - back);
+      n <= latest + ahead;
+      n++
+    ) {
+      numbers.push(n);
+    }
+    const draws = await Promise.all(
+      numbers.map((n) => fetchOptionalDraw(fam.slug, n))
+    );
+    for (const d of draws) {
+      if (d && isOpenOrRecentResultDraw(d)) found.push(d);
+    }
+  }
+  return found;
+}
+
+/**
  * Topptipset list kräver accesskey.
  * Hämtar: (1) dagliga topptipset-omgångar + (2) Stryk/Europa-relaterade
- * (Topptipset Stryk / Topptipset Extra – t.ex. Arsenal-kupongen under Mina spel).
+ * + (3) direkt Extra/Stryk (t.ex. kupong med matcher från 15:05).
  * `compact`: färre sonder – för Mallar, men inkluderar fortfarande Stryk/Extra.
  */
 export async function fetchTopptipsetDraws(
   opts?: { compact?: boolean }
 ): Promise<RawDraw[]> {
-  const [daily, related] = await Promise.all([
+  const [daily, related, couponFamily] = await Promise.all([
     fetchDailyTopptipsetDraws({ compact: opts?.compact }),
     fetchRelatedTopptipsetDraws({ compact: opts?.compact }),
+    fetchCouponFamilyTopptipsetDraws({ compact: opts?.compact }),
   ]);
 
   const found: RawDraw[] = [];
   const seen = new Set<string>();
-  for (const draw of [...daily, ...related]) {
+  for (const draw of [...daily, ...related, ...couponFamily]) {
     const key = `${draw.productId ?? draw.productName}:${draw.drawNumber}`;
     if (seen.has(key)) continue;
     seen.add(key);
