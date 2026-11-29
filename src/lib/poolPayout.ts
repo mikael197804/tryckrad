@@ -329,6 +329,37 @@ export function estimatePayoutRange(args: {
   return estimateMaxPayout(args);
 }
 
+/**
+ * Utdelning för en fast 1X2-rad (rättningsmall: FT + simulerade utfall).
+ * Ändras när användaren sätter/byter utfall på kvarvarande matcher.
+ */
+export function estimatePayoutForFixedOutcomes(args: {
+  product: string;
+  matches: MatchAnalysis[];
+  /** Facit per eventNumber (måste täcka alla matcher för full estimat). */
+  outcomesByEvent: Record<number, Outcome>;
+  netSale: string | number | null | undefined;
+  rowPrice: number;
+}): MaxPayoutEstimate {
+  const picks: SystemPick[] = args.matches.map((m) => {
+    const o = args.outcomesByEvent[m.eventNumber] || "1";
+    return {
+      eventNumber: m.eventNumber,
+      description: m.description,
+      outcomes: [o],
+      cover: "enkel" as const,
+      reason: `facit ${o}`,
+    };
+  });
+  return estimateMaxPayout({
+    product: args.product,
+    matches: args.matches,
+    picks,
+    netSale: args.netSale,
+    rowPrice: args.rowPrice,
+  });
+}
+
 export function coverFromOutcomes(
   outcomes: Outcome[]
 ): "enkel" | "halv" | "hel" {

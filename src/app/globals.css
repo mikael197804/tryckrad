@@ -1986,6 +1986,30 @@ button.mark.mark-btn.facit-mark.filled.ft {
   opacity: 0.9;
 }
 
+/* Låst tipprad: tipptecken syns, aktivt utfall markeras tydligt */
+.coupon-row.my-coupon-correct-row.is-locked .mark.mark-btn.filled {
+  opacity: 0.55;
+}
+
+.coupon-row.my-coupon-correct-row.is-locked .mark.mark-btn.outcome-on,
+.coupon-row.my-coupon-correct-row.is-locked .mark.mark-btn.filled.outcome-on {
+  opacity: 1;
+  border-color: rgba(120, 220, 160, 0.9);
+  background: rgba(120, 220, 160, 0.35);
+  box-shadow: 0 0 0 1px rgba(120, 220, 160, 0.35);
+}
+
+.coupon-row.my-coupon-correct-row.is-locked .mark.mark-btn.outcome-on.live {
+  border-color: rgba(240, 180, 100, 0.85);
+  background: rgba(240, 180, 100, 0.28);
+}
+
+.coupon-row.my-coupon-correct-row.is-locked .mark.mark-btn.outcome-on.ft,
+.coupon-row.my-coupon-correct-row.facit-finished .mark.mark-btn.filled.ft {
+  border-color: rgba(120, 220, 160, 0.95);
+  background: rgba(80, 180, 120, 0.4);
+}
+
 .my-row-remove {
   margin-left: 0.45rem;
   border: none;

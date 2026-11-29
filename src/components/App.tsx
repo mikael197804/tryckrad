@@ -39,6 +39,7 @@ import {
 import {
   coverFromOutcomes,
   estimateHockey9PayoutRange,
+  estimatePayoutForFixedOutcomes,
   estimatePayoutRange,
   systemRowCount,
 } from "../lib/poolPayout";
@@ -2913,10 +2914,6 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     return estimateHockey9PayoutRange({ legs, unitStakeKr: 100 });
   }, [slots, byId]);
 
-  const realisticPayoutKr =
-    payout.estimatedKr || payout.highKr;
-  const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
-
   const resolveFacit = (
     eventId: number
   ): {
@@ -2935,7 +2932,6 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         finished: true,
       };
     }
-    // FT without score but tip settled won/lost: infer from tip hit if single
     if (off.finished) {
       return {
         outcome: null,
@@ -2968,6 +2964,34 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
       finished: false,
     };
   };
+
+  /** 100 kr × oddsprodukt för FT + simulerade 1X2 (+ tipp som provisorium). */
+  const pathPayoutKr = useMemo(() => {
+    let productOdds = 1;
+    let used = 0;
+    for (const s of slots) {
+      const c = byId.get(s.eventId);
+      const oddsMap = c ? hockeyCandidateOdds(c) : {};
+      const resolved = resolveFacit(s.eventId);
+      const o =
+        resolved.outcome ||
+        (s.outcomes.length ? s.outcomes[0] : null);
+      if (!o) continue;
+      const od = oddsMap[o];
+      if (od != null && od > 1) {
+        productOdds *= od;
+        used += 1;
+      }
+    }
+    if (!used) return payout.estimatedKr || payout.highKr || 0;
+    return Math.round(100 * productOdds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slots, byId, facitByEvent, trackedByEvent, payout.estimatedKr, payout.highKr]);
+
+  const realisticPayoutKr = locked
+    ? pathPayoutKr
+    : payout.estimatedKr || payout.highKr;
+  const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
 
   const correction = useMemo(() => {
     let won = 0;
@@ -3019,8 +3043,17 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slots, facitByEvent, trackedByEvent, effectivePayoutKr, limit]);
 
-  const toggle = (eventId: number, outcome: Outcome) => {
-    if (locked) return;
+  const onMarkClick = (eventId: number, outcome: Outcome) => {
+    if (locked) {
+      const resolved = resolveFacit(eventId);
+      if (resolved.finished) return;
+      setFacitByEvent((prev) => {
+        const cur = prev[eventId] || "";
+        if (cur === outcome) return { ...prev, [eventId]: "" };
+        return { ...prev, [eventId]: outcome };
+      });
+      return;
+    }
     setSlots((prev) =>
       prev.map((s) => {
         if (s.eventId !== eventId) return s;
@@ -3037,16 +3070,6 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         return { ...s, outcomes: next };
       })
     );
-  };
-
-  const setFacit = (eventId: number, outcome: Outcome | "") => {
-    const resolved = resolveFacit(eventId);
-    if (resolved.finished) return;
-    setFacitByEvent((prev) => {
-      const cur = prev[eventId] || "";
-      if (cur === outcome) return { ...prev, [eventId]: "" };
-      return { ...prev, [eventId]: outcome };
-    });
   };
 
   const removeSlot = (eventId: number) => {
@@ -3098,9 +3121,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         <div>
           <h3>Min rad · rättningsmall · Hockey 9</h3>
           <div style={{ color: "rgba(223,247,234,0.75)", fontSize: "0.85rem" }}>
-            Fyll tippet och lås raden. Klara matcher är låsta – sätt utfall bara
-            på kvarvarande. Behöver {systemWinThreshold("hockey_1x2", limit)}/
-            {limit} rätt. Spann = 100 kr × oddsprodukt.
+            1) Fyll tippet. 2) Lås. 3) Tryck 1/X/2 – tippet stannar, utfallet byts
+            och utdelningen (100 kr × odds) uppdateras. Behöver{" "}
+            {systemWinThreshold("hockey_1x2", limit)}/{limit} rätt.
           </div>
         </div>
         <div className="coupon-cost">
@@ -3114,12 +3137,14 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
             }}
             title={payout.note}
           >
-            spann ~{payout.lowKr.toLocaleString("sv-SE")}–
-            {payout.highKr.toLocaleString("sv-SE")} kr
+            utdelning ~
+            {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
           </div>
           <div className="coupon-hit" style={{ opacity: 0.75 }}>
-            golv {payout.minKr.toLocaleString("sv-SE")} kr · {slots.length}/
-            {limit}
+            {locked
+              ? "följer dina 1X2-utfall"
+              : `spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr`}{" "}
+            · {slots.length}/{limit}
           </div>
         </div>
       </div>
@@ -3138,9 +3163,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           {correction.currentWinKr != null
             ? `${Math.round(correction.currentWinKr).toLocaleString("sv-SE")} kr`
             : correction.stillPossible
-              ? `Pågår · potentiellt ~${Math.round(
-                  correction.potentialKr
-                ).toLocaleString("sv-SE")} kr`
+              ? `Pågår · ~${Math.round(correction.potentialKr).toLocaleString(
+                  "sv-SE"
+                )} kr`
               : "0 kr"}
         </div>
         <div className="my-coupon-winbox-meta">
@@ -3148,12 +3173,15 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           {correction.live > 0 ? ` · ${correction.live} live` : ""}
           {correction.pending > 0 ? ` · ${correction.pending} kvar` : ""}
           {" · "}behöver {correction.winNeed}/{correction.total || limit}
+          {locked
+            ? ` · utdelning ${Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr`
+            : ""}
         </div>
       </div>
 
       <div className="my-coupon-payout-edit">
         <label htmlFor={`payout-hockey9-${drawKey}`}>
-          Utdelning vid fullträff (kr)
+          Utdelning (kr){locked ? " – uppdateras när du trycker 1X2" : ""}
         </label>
         <div className="my-coupon-payout-row">
           <input
@@ -3163,7 +3191,13 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
             placeholder={`Estimat ${Math.round(realisticPayoutKr).toLocaleString(
               "sv-SE"
             )}`}
-            value={payoutInput}
+            value={
+              payoutOverrideKr != null
+                ? payoutInput
+                : locked
+                  ? String(Math.round(realisticPayoutKr))
+                  : payoutInput
+            }
             onChange={(e) => {
               const raw = e.target.value;
               setPayoutInput(raw);
@@ -3178,25 +3212,16 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
             className="system-btn"
             onClick={() => {
               setPayoutInput(String(Math.round(realisticPayoutKr)));
-              setPayoutOverrideKr(Math.round(realisticPayoutKr));
-            }}
-          >
-            Använd estimat
-          </button>
-          <button
-            type="button"
-            className="system-btn"
-            onClick={() => {
-              setPayoutInput("");
               setPayoutOverrideKr(null);
             }}
           >
-            Rensa
+            Följ estimat
           </button>
         </div>
         <p className="panel-lead" style={{ margin: "0.35rem 0 0" }}>
-          Justera utdelningen manuellt för att se vad raden ger beroende på hur
-          kvarvarande matcher går.
+          {locked
+            ? "Utdelningen = 100 kr × odds för klara + dina 1X2-utfall."
+            : "Lås tippraden först. Därefter byter 1X2 utfall och utdelningen."}
         </p>
       </div>
 
@@ -3224,16 +3249,24 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         >
           {showPool ? "Dölj matcher" : "Lägg till match"}
         </button>
-        <button type="button" className="system-btn" onClick={clearUserFacit}>
-          Rensa simulerat
+        <button
+          type="button"
+          className="system-btn"
+          onClick={clearUserFacit}
+          disabled={!locked}
+        >
+          Rensa utfall
         </button>
       </div>
 
-      {locked && (
+      {locked ? (
         <p className="my-row-lock-note">
-          Tippraden är låst. Sätt utfall bara på matcher som inte är klara –
-          rättning mot din tipprad (behöver{" "}
-          {systemWinThreshold("hockey_1x2", limit)} rätt).
+          Tippraden är låst. Tryck 1/X/2 på kvarvarande – tippet stannar,
+          utfallet byts och utdelningen uppdateras.
+        </p>
+      ) : (
+        <p className="my-row-lock-note" style={{ color: "rgba(223,247,234,0.65)" }}>
+          Tippa och gardera. När raden är klar: tryck Lås tipprad.
         </p>
       )}
 
@@ -3280,6 +3313,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
                   )}
                 </div>
                 <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>
+                  {locked ? "Tipp " : ""}
                   {cover === "hel"
                     ? "Helgardering"
                     : cover === "halv"
@@ -3297,76 +3331,52 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
                         .join(" · ")}`
                     : ""}
                   {resolved.label ? ` · ${resolved.label}` : ""}
-                  {resolved.finished
+                  {resolved.outcome && resolved.source !== "none"
                     ? tipHit
-                      ? " · rätt på din rad"
+                      ? " · rätt"
                       : tipMiss
-                        ? " · fel på din rad"
+                        ? " · fel"
                         : ""
                     : ""}
+                  {resolved.finished
+                    ? " · klar"
+                    : locked
+                      ? " · tryck 1X2 = utfall"
+                      : ""}
                 </div>
-                {resolved.finished ? (
-                  <div className="my-coupon-facit-row my-coupon-facit-locked">
-                    <span className="my-coupon-facit-label">Utfall</span>
-                    {(["1", "X", "2"] as Outcome[]).map((o) => {
-                      const on = resolved.outcome === o;
-                      return (
-                        <span
-                          key={`f-${o}`}
-                          className={`mark facit-mark${on ? " filled ft" : ""}`}
-                          aria-hidden={!on}
-                        >
-                          {o}
-                        </span>
-                      );
-                    })}
-                    <span className="my-coupon-facit-hint">Klar – låst</span>
-                  </div>
-                ) : (
-                  <div className="my-coupon-facit-row">
-                    <span className="my-coupon-facit-label">Utfall</span>
-                    {(["1", "X", "2"] as Outcome[]).map((o) => {
-                      const on =
-                        resolved.outcome === o &&
-                        (resolved.source === "user" ||
-                          resolved.source === "live");
-                      return (
-                        <button
-                          key={`f-${o}`}
-                          type="button"
-                          className={`mark mark-btn facit-mark${
-                            on ? " filled" : ""
-                          }${resolved.source === "live" && on ? " live" : ""}`}
-                          aria-pressed={on}
-                          aria-label={`Utfall match ${i + 1} ${o}`}
-                          onClick={() => setFacit(s.eventId, o)}
-                        >
-                          {o}
-                        </button>
-                      );
-                    })}
-                    <span className="my-coupon-facit-hint">Kvar – din rad</span>
-                  </div>
-                )}
               </div>
               <div
                 className="coupon-marks"
-                title={locked ? "Tipprad låst" : undefined}
+                title={
+                  resolved.finished
+                    ? "Match klar"
+                    : locked
+                      ? "1X2 sätter utfall / utdelning"
+                      : "Tippa / gardera"
+                }
               >
-                {(["1", "X", "2"] as Outcome[]).map((o) => (
-                  <button
-                    key={o}
-                    type="button"
-                    className={`mark mark-btn ${
-                      s.outcomes.includes(o) ? "filled" : ""
-                    }`}
-                    aria-pressed={s.outcomes.includes(o)}
-                    disabled={locked}
-                    onClick={() => toggle(s.eventId, o)}
-                  >
-                    {o}
-                  </button>
-                ))}
+                {(["1", "X", "2"] as Outcome[]).map((o) => {
+                  const tipped = s.outcomes.includes(o);
+                  const isOutcome = resolved.outcome === o;
+                  return (
+                    <button
+                      key={o}
+                      type="button"
+                      className={`mark mark-btn ${tipped ? "filled" : ""}${
+                        locked && isOutcome ? " outcome-on" : ""
+                      }${resolved.finished && isOutcome ? " ft" : ""}${
+                        locked && resolved.source === "live" && isOutcome
+                          ? " live"
+                          : ""
+                      }`}
+                      aria-pressed={locked ? isOutcome : tipped}
+                      disabled={resolved.finished}
+                      onClick={() => onMarkClick(s.eventId, o)}
+                    >
+                      {o}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           );
@@ -3523,13 +3533,6 @@ function MyCouponView({
     [product, draw.matches, draw.netSale, draw.rowPrice, picks]
   );
 
-  // Topp/PP: typiskt omsättningsestimat (inte optimistic high).
-  const realisticPayoutKr =
-    product === "topptipset" || product === "powerplay"
-      ? payout.estimatedKr || payout.folkBasedKr || payout.highKr
-      : payout.highKr;
-  const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
-
   const isMatchFinished = (m: MatchAnalysis | undefined): boolean =>
     Boolean(m?.facit?.status === "ft" && m.facit.outcome);
 
@@ -3540,7 +3543,6 @@ function MyCouponView({
     source: "ft" | "user" | "live" | "none";
     label: string;
   } => {
-    // Klara matcher: alltid officiellt FT – går inte att byta.
     if (m.facit?.status === "ft" && m.facit.outcome) {
       return {
         outcome: m.facit.outcome,
@@ -3548,7 +3550,6 @@ function MyCouponView({
         label: `FT ${m.facit.homeGoals}–${m.facit.awayGoals}`,
       };
     }
-    // Kvarvarande: manuellt utfall (simulerat) mot din tipprad.
     const user = facitByEvent[m.eventNumber];
     if (user === "1" || user === "X" || user === "2") {
       return { outcome: user, source: "user", label: "Simulerat utfall" };
@@ -3562,6 +3563,44 @@ function MyCouponView({
     }
     return { outcome: null, source: "none", label: "Ej klar" };
   };
+
+  /** Fast 1X2-rad för utdelning: FT + simulerat + tippets tecken som provisorium. */
+  const pathOutcomes = useMemo(() => {
+    const out: Record<number, Outcome> = {};
+    for (const m of draw.matches) {
+      const resolved = resolveFacit(m);
+      if (resolved.outcome) {
+        out[m.eventNumber] = resolved.outcome;
+        continue;
+      }
+      const tip = byEvent[m.eventNumber];
+      if (tip?.length === 1) out[m.eventNumber] = tip[0]!;
+      else if (tip?.length) out[m.eventNumber] = tip[0]!;
+      else out[m.eventNumber] = "1";
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draw.matches, byEvent, facitByEvent]);
+
+  const pathPayout = useMemo(
+    () =>
+      estimatePayoutForFixedOutcomes({
+        product,
+        matches: draw.matches,
+        outcomesByEvent: pathOutcomes,
+        netSale: draw.netSale,
+        rowPrice: draw.rowPrice,
+      }),
+    [product, draw.matches, draw.netSale, draw.rowPrice, pathOutcomes]
+  );
+
+  // Efter lås följer utdelningen simulerade 1X2; innan dess tippets spann.
+  const realisticPayoutKr = locked
+    ? pathPayout.estimatedKr || pathPayout.folkBasedKr || pathPayout.highKr
+    : product === "topptipset" || product === "powerplay"
+      ? payout.estimatedKr || payout.folkBasedKr || payout.highKr
+      : payout.highKr;
+  const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
 
   const correction = useMemo(() => {
     let won = 0;
@@ -3614,8 +3653,18 @@ function MyCouponView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draw.matches, byEvent, facitByEvent, product, effectivePayoutKr]);
 
-  const toggle = (eventNumber: number, outcome: Outcome) => {
-    if (locked) return;
+  /** Olåst: tippa/gardera. Låst: 1X2 sätter utfall → utdelning uppdateras. */
+  const onMarkClick = (eventNumber: number, outcome: Outcome) => {
+    const match = draw.matches.find((m) => m.eventNumber === eventNumber);
+    if (locked) {
+      if (isMatchFinished(match)) return;
+      setFacitByEvent((prev) => {
+        const cur = prev[eventNumber] || "";
+        if (cur === outcome) return { ...prev, [eventNumber]: "" };
+        return { ...prev, [eventNumber]: outcome };
+      });
+      return;
+    }
     setByEvent((prev) => {
       const cur = prev[eventNumber] || [];
       const has = cur.includes(outcome);
@@ -3629,17 +3678,6 @@ function MyCouponView({
         );
       }
       return { ...prev, [eventNumber]: next };
-    });
-  };
-
-  const setFacit = (eventNumber: number, outcome: Outcome | "") => {
-    const match = draw.matches.find((m) => m.eventNumber === eventNumber);
-    // Klara matcher får inte manuellt utfall.
-    if (isMatchFinished(match)) return;
-    setFacitByEvent((prev) => {
-      const cur = prev[eventNumber] || "";
-      if (cur === outcome) return { ...prev, [eventNumber]: "" };
-      return { ...prev, [eventNumber]: outcome };
     });
   };
 
@@ -3658,24 +3696,7 @@ function MyCouponView({
     setByEvent(next);
   };
 
-  const applyOfficialFacit = () => {
-    // Rensa manuellt facit på klara matcher (FT styr dem) och behåll
-    // simulerat utfall bara på matcher som fortfarande är kvar.
-    setFacitByEvent((prev) => {
-      const next: Record<number, Outcome | ""> = {};
-      for (const m of draw.matches) {
-        if (isMatchFinished(m)) continue;
-        const v = prev[m.eventNumber];
-        if (v === "1" || v === "X" || v === "2") next[m.eventNumber] = v;
-      }
-      return next;
-    });
-  };
-
-  const clearUserFacit = () => {
-    // Simulerat utfall på kvarvarande rensas; klara matcher styrs av FT.
-    setFacitByEvent({});
-  };
+  const clearUserFacit = () => setFacitByEvent({});
 
   return (
     <div className="coupon rise my-coupon">
@@ -3683,8 +3704,9 @@ function MyCouponView({
         <div>
           <h3>Min rad · rättningsmall</h3>
           <div style={{ color: "rgba(223,247,234,0.75)", fontSize: "0.85rem" }}>
-            Fyll tippet och lås raden. Klara matcher är låsta – sätt utfall bara
-            på kvarvarande matcher. Rättning och utdelning gäller din tipprad.
+            1) Fyll tippet med 1X2. 2) Lås tippraden. 3) Tryck 1/X/2 på
+            kvarvarande matcher – tippet stannar, utfallet byts och utdelningen
+            uppdateras.
           </div>
         </div>
         <div className="coupon-cost">
@@ -3692,17 +3714,20 @@ function MyCouponView({
           <div
             className="coupon-hit"
             style={{
-              color: payout.meetsMin
-                ? "rgba(120, 220, 160, 0.95)"
-                : "rgba(240, 180, 100, 0.95)",
+              color:
+                (locked ? pathPayout.meetsMin : payout.meetsMin)
+                  ? "rgba(120, 220, 160, 0.95)"
+                  : "rgba(240, 180, 100, 0.95)",
             }}
-            title={payout.note}
+            title={locked ? pathPayout.note : payout.note}
           >
-            spann ~{payout.lowKr.toLocaleString("sv-SE")}–
-            {payout.highKr.toLocaleString("sv-SE")} kr
+            utdelning ~
+            {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
           </div>
           <div className="coupon-hit" style={{ opacity: 0.75 }}>
-            golv {payout.minKr.toLocaleString("sv-SE")} kr
+            {locked
+              ? "följer dina 1X2-utfall"
+              : `spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr`}
           </div>
         </div>
       </div>
@@ -3721,9 +3746,9 @@ function MyCouponView({
           {correction.currentWinKr != null
             ? `${Math.round(correction.currentWinKr).toLocaleString("sv-SE")} kr`
             : correction.stillPossible
-              ? `Pågår · potentiellt ~${Math.round(
-                  correction.potentialKr
-                ).toLocaleString("sv-SE")} kr`
+              ? `Pågår · ~${Math.round(correction.potentialKr).toLocaleString(
+                  "sv-SE"
+                )} kr`
               : "0 kr"}
         </div>
         <div className="my-coupon-winbox-meta">
@@ -3731,12 +3756,15 @@ function MyCouponView({
           {correction.live > 0 ? ` · ${correction.live} live` : ""}
           {correction.pending > 0 ? ` · ${correction.pending} kvar` : ""}
           {" · "}behöver {correction.winNeed}/{correction.total}
+          {locked
+            ? ` · utdelning ${Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr`
+            : ""}
         </div>
       </div>
 
       <div className="my-coupon-payout-edit">
         <label htmlFor={`payout-${product}-${draw.drawNumber}`}>
-          Utdelning vid fullträff (kr)
+          Utdelning (kr){locked ? " – uppdateras när du trycker 1X2" : ""}
         </label>
         <div className="my-coupon-payout-row">
           <input
@@ -3746,7 +3774,13 @@ function MyCouponView({
             placeholder={`Estimat ${Math.round(realisticPayoutKr).toLocaleString(
               "sv-SE"
             )}`}
-            value={payoutInput}
+            value={
+              payoutOverrideKr != null
+                ? payoutInput
+                : locked
+                  ? String(Math.round(realisticPayoutKr))
+                  : payoutInput
+            }
             onChange={(e) => {
               const raw = e.target.value;
               setPayoutInput(raw);
@@ -3761,37 +3795,17 @@ function MyCouponView({
             className="system-btn"
             onClick={() => {
               setPayoutInput(String(Math.round(realisticPayoutKr)));
-              setPayoutOverrideKr(Math.round(realisticPayoutKr));
-            }}
-          >
-            Använd estimat
-          </button>
-          <button
-            type="button"
-            className="system-btn"
-            onClick={() => {
-              setPayoutInput("");
               setPayoutOverrideKr(null);
             }}
           >
-            Rensa
+            Följ estimat
           </button>
         </div>
         <p className="panel-lead" style={{ margin: "0.35rem 0 0" }}>
-          {product === "topptipset" || product === "powerplay"
-            ? "Estimatet följer omsättning × 70 % / förväntade vinnarrader (streck). Justera manuellt om Svenska Spel visar annat."
-            : "Ändra utdelningen manuellt (t.ex. från Svenska Spel) för att se vad raden ger när återstående matcher avgörs."}
+          {locked
+            ? "Utdelningen räknas om utifrån klara matcher + dina 1X2-tryck (omsättning/streck för Topp/PP)."
+            : "Lås tippraden först. Därefter byter 1X2 utfall – inte tippet – och utdelningen ändras."}
         </p>
-        {(product === "topptipset" || product === "powerplay") &&
-          payout.note && (
-            <p
-              className="panel-lead"
-              style={{ margin: "0.25rem 0 0", opacity: 0.85 }}
-              title={payout.note}
-            >
-              {payout.note}
-            </p>
-          )}
       </div>
 
       <div className="my-coupon-actions">
@@ -3821,19 +3835,22 @@ function MyCouponView({
         <button
           type="button"
           className="system-btn"
-          onClick={applyOfficialFacit}
+          onClick={clearUserFacit}
+          disabled={!locked}
         >
-          Synka klara matcher
-        </button>
-        <button type="button" className="system-btn" onClick={clearUserFacit}>
-          Rensa simulerat
+          Rensa utfall
         </button>
       </div>
 
-      {locked && (
+      {locked ? (
         <p className="my-row-lock-note">
-          Tippraden är låst. Sätt utfall (1X2) bara på matcher som inte är klara
-          – rättning sker mot din tipprad.
+          Tippraden är låst. Tryck 1/X/2 på kvarvarande matcher – tippet stannar,
+          utfallet byts och utdelningen uppdateras. Klara matcher går inte att
+          ändra.
+        </p>
+      ) : (
+        <p className="my-row-lock-note" style={{ color: "rgba(223,247,234,0.65)" }}>
+          Tippa och gardera fritt. När raden är klar: tryck Lås tipprad.
         </p>
       )}
 
@@ -3866,6 +3883,7 @@ function MyCouponView({
             <div>
               <div>{p.description}</div>
               <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>
+                {locked ? "Tipp " : ""}
                 {p.cover === "hel"
                   ? "Helgardering"
                   : p.cover === "halv"
@@ -3887,83 +3905,53 @@ function MyCouponView({
                       .join(" · ")}`
                   : ""}
                 {resolved.label ? ` · ${resolved.label}` : ""}
-                {finished
+                {resolved.outcome && resolved.source !== "none"
                   ? tipHit
-                    ? " · rätt på din rad"
+                    ? " · rätt"
                     : tipMiss
-                      ? " · fel på din rad"
+                      ? " · fel"
                       : ""
                   : ""}
+                {finished ? " · klar" : locked ? " · tryck 1X2 = utfall" : ""}
               </div>
-              {finished ? (
-                <div className="my-coupon-facit-row my-coupon-facit-locked">
-                  <span className="my-coupon-facit-label">Utfall</span>
-                  {(["1", "X", "2"] as Outcome[]).map((o) => {
-                    const on = resolved.outcome === o;
-                    return (
-                      <span
-                        key={`f-${o}`}
-                        className={`mark facit-mark${on ? " filled ft" : ""}`}
-                        aria-hidden={!on}
-                      >
-                        {o}
-                      </span>
-                    );
-                  })}
-                  <span className="my-coupon-facit-hint">Klar – låst</span>
-                </div>
-              ) : (
-                <div className="my-coupon-facit-row">
-                  <span className="my-coupon-facit-label">Utfall</span>
-                  {(["1", "X", "2"] as Outcome[]).map((o) => {
-                    const on =
-                      resolved.outcome === o &&
-                      (resolved.source === "user" ||
-                        resolved.source === "live");
-                    return (
-                      <button
-                        key={`f-${o}`}
-                        type="button"
-                        className={`mark mark-btn facit-mark${
-                          on ? " filled" : ""
-                        }${resolved.source === "live" && on ? " live" : ""}`}
-                        aria-pressed={on}
-                        aria-label={`Utfall match ${p.eventNumber} ${o}`}
-                        onClick={() => setFacit(p.eventNumber, o)}
-                      >
-                        {o}
-                      </button>
-                    );
-                  })}
-                  <span className="my-coupon-facit-hint">Kvar – din rad</span>
-                </div>
-              )}
             </div>
             <div
               className="coupon-marks"
               title={
-                locked
-                  ? "Tipprad låst"
-                  : finished
-                    ? "Match klar – tippet sparas men utfallet är låst"
-                    : undefined
+                finished
+                  ? "Match klar – utfall låst"
+                  : locked
+                    ? "Låst tipp – 1X2 sätter utfall / utdelning"
+                    : "Tippa / gardera"
               }
             >
-              {(["1", "X", "2"] as Outcome[]).map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  className={`mark mark-btn ${
-                    p.outcomes.includes(o) ? "filled" : ""
-                  }`}
-                  aria-pressed={p.outcomes.includes(o)}
-                  aria-label={`Match ${p.eventNumber} tipp ${o}`}
-                  disabled={locked}
-                  onClick={() => toggle(p.eventNumber, o)}
-                >
-                  {o}
-                </button>
-              ))}
+              {(["1", "X", "2"] as Outcome[]).map((o) => {
+                const tipped = p.outcomes.includes(o);
+                const isOutcome = resolved.outcome === o;
+                return (
+                  <button
+                    key={o}
+                    type="button"
+                    className={`mark mark-btn ${tipped ? "filled" : ""}${
+                      locked && isOutcome ? " outcome-on" : ""
+                    }${finished && isOutcome ? " ft" : ""}${
+                      locked && resolved.source === "live" && isOutcome
+                        ? " live"
+                        : ""
+                    }`}
+                    aria-pressed={locked ? isOutcome : tipped}
+                    aria-label={
+                      locked
+                        ? `Utfall match ${p.eventNumber} ${o}`
+                        : `Tipp match ${p.eventNumber} ${o}`
+                    }
+                    disabled={finished}
+                    onClick={() => onMarkClick(p.eventNumber, o)}
+                  >
+                    {o}
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
@@ -3990,7 +3978,11 @@ function MyCouponView({
         </span>
         <span>
           Utdelning {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
-          {payoutOverrideKr != null ? " (manuell)" : " (estimat)"}
+          {payoutOverrideKr != null
+            ? " (manuell)"
+            : locked
+              ? " (efter 1X2)"
+              : " (estimat)"}
         </span>
       </div>
     </div>
