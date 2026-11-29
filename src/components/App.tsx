@@ -21,9 +21,20 @@ import type {
 } from "../lib/tipHistoryShared";
 import {
   isFutureHistoryPick,
+  isWithinHistoryRetention,
+  TIP_HISTORY_PENDING_HOURS,
+  TIP_HISTORY_SETTLED_DAYS,
   TIP_HISTORY_RETENTION_HOURS,
   TIP_HISTORY_RETENTION_MS,
+  TIP_HISTORY_PENDING_RETENTION_MS,
+  TIP_HISTORY_SETTLED_RETENTION_MS,
 } from "../lib/tipHistoryShared";
+import {
+  emptyResultStats,
+  ingestSettledIntoStats,
+  totalsFromStats,
+  type ResultStatsStore,
+} from "../lib/resultStats";
 import {
   coverFromOutcomes,
   estimateHockey9PayoutRange,
@@ -96,9 +107,30 @@ function defaultSystemIndex(p: string): number {
 const ODDSET_LS_KEY = "mikaels-oddset-tips-8h";
 const ODDSET_LEARN_LS_KEY = "mikaels-oddset-lessons";
 const HISTORY_LS_KEY = "mikaels-tips-history-8h";
-const ODDSET_RETENTION_MS = TIP_HISTORY_RETENTION_MS;
+const RESULT_STATS_LS_KEY = "mikaels-result-stats-v1";
 const ODDSET_LEARN_RETENTION_MS = 21 * 24 * 60 * 60 * 1000;
-const HISTORY_RETENTION_MS = TIP_HISTORY_RETENTION_MS;
+
+function oddsetTipWithinRetention(t: OddsetTrackedTip, now = Date.now()): boolean {
+  if (t.outcome === "won" || t.outcome === "lost") {
+    const settled = t.settledAt ? Date.parse(t.settledAt) : NaN;
+    const kick = Date.parse(t.kickoff);
+    const at = Number.isFinite(settled)
+      ? settled
+      : Number.isFinite(kick)
+        ? kick
+        : Date.parse(t.tippedAt);
+    return Number.isFinite(at) && now - at <= TIP_HISTORY_SETTLED_RETENTION_MS;
+  }
+  const tipped = Date.parse(t.tippedAt);
+  const kick = Date.parse(t.kickoff);
+  const at =
+    Number.isFinite(kick) && Number.isFinite(tipped)
+      ? Math.max(kick, tipped)
+      : Number.isFinite(kick)
+        ? kick
+        : tipped;
+  return Number.isFinite(at) && now - at <= TIP_HISTORY_PENDING_RETENTION_MS;
+}
 
 function loadOddsetLocalTips(): OddsetTrackedTip[] {
   if (typeof window === "undefined") return [];
@@ -110,10 +142,7 @@ function loadOddsetLocalTips(): OddsetTrackedTip[] {
     const parsed = JSON.parse(raw) as OddsetTrackedTip[];
     if (!Array.isArray(parsed)) return [];
     const now = Date.now();
-    return parsed.filter((t) => {
-      const at = Date.parse(t.tippedAt || t.kickoff);
-      return Number.isFinite(at) && now - at <= ODDSET_RETENTION_MS;
-    });
+    return parsed.filter((t) => oddsetTipWithinRetention(t, now));
   } catch {
     return [];
   }
@@ -123,14 +152,47 @@ function saveOddsetLocalTips(tips: OddsetTrackedTip[]): void {
   if (typeof window === "undefined") return;
   try {
     const now = Date.now();
-    const pruned = tips.filter((t) => {
-      const at = Date.parse(t.tippedAt || t.kickoff);
-      return Number.isFinite(at) && now - at <= ODDSET_RETENTION_MS;
-    });
+    const pruned = tips.filter((t) => oddsetTipWithinRetention(t, now));
     window.localStorage.setItem(ODDSET_LS_KEY, JSON.stringify(pruned));
   } catch {
     // private mode / quota
   }
+}
+
+function loadResultStats(): ResultStatsStore {
+  if (typeof window === "undefined") return emptyResultStats();
+  try {
+    const raw = window.localStorage.getItem(RESULT_STATS_LS_KEY);
+    if (!raw) return emptyResultStats();
+    const parsed = JSON.parse(raw) as ResultStatsStore;
+    if (!parsed?.byProduct) return emptyResultStats();
+    return {
+      updatedAt: parsed.updatedAt || new Date().toISOString(),
+      counted: parsed.counted || {},
+      countedGames: parsed.countedGames || {},
+      byProduct: parsed.byProduct || {},
+    };
+  } catch {
+    return emptyResultStats();
+  }
+}
+
+function saveResultStats(store: ResultStatsStore): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(RESULT_STATS_LS_KEY, JSON.stringify(store));
+  } catch {
+    /* private mode */
+  }
+}
+
+function recordHistoryIntoStats(
+  picks: HistoryPick[],
+  games?: TipHistoryResponse["games"]
+): ResultStatsStore {
+  const next = ingestSettledIntoStats(loadResultStats(), picks, games);
+  saveResultStats(next);
+  return next;
 }
 
 function loadOddsetLocalLessons(): OddsetLesson[] {
@@ -219,11 +281,9 @@ function loadLocalHistoryPicks(): HistoryPick[] {
     const parsed = JSON.parse(raw) as HistoryPick[];
     if (!Array.isArray(parsed)) return [];
     const now = Date.now();
-    return parsed.map(normalizeHistoryPick).filter((p) => {
-      if (isFutureHistoryPick(p, now)) return false;
-      const at = historyKeepUntilMs(p);
-      return Number.isFinite(at) && now - at <= HISTORY_RETENTION_MS;
-    });
+    return parsed
+      .map(normalizeHistoryPick)
+      .filter((p) => isWithinHistoryRetention(p, now));
   } catch {
     return [];
   }
@@ -244,9 +304,7 @@ function mergeHistoryPickLists(...groups: HistoryPick[][]): HistoryPick[] {
     for (const raw of group) {
       const p = normalizeHistoryPick(raw);
       if (!p?.id) continue;
-      if (isFutureHistoryPick(p, now)) continue;
-      const at = historyKeepUntilMs(p);
-      if (!Number.isFinite(at) || now - at > HISTORY_RETENTION_MS) continue;
+      if (!isWithinHistoryRetention(p, now)) continue;
       const prev = byId.get(p.id);
       if (!prev) {
         byId.set(p.id, p);
@@ -350,11 +408,7 @@ function buildHistoryViewModel(
 ): TipHistoryResponse {
   const now = Date.now();
   const corrected = picks
-    .filter((p) => {
-      if (isFutureHistoryPick(p, now)) return false;
-      const at = Date.parse(p.settledAt || p.kickoff || p.tippedAt);
-      return Number.isFinite(at) && now - at <= HISTORY_RETENTION_MS;
-    })
+    .filter((p) => isWithinHistoryRetention(p, now))
     .map(correctHistoryPickStatus);
   const won = corrected.filter((p) => p.status === "won").length;
   const lost = corrected.filter((p) => p.status === "lost").length;
@@ -415,7 +469,7 @@ function buildHistoryViewModel(
   });
   return {
     generatedAt: new Date().toISOString(),
-    retentionHours: TIP_HISTORY_RETENTION_HOURS,
+    retentionHours: TIP_HISTORY_SETTLED_DAYS * 24,
     picks: corrected,
     games,
     totals: {
@@ -517,8 +571,16 @@ function oddsetToHistoryPicks(
       actual:
         t.homeGoals != null && t.awayGoals != null
           ? `${t.homeGoals}-${t.awayGoals}`
-          : null,
+          : isRedCard && t.redCards != null
+            ? `${t.redCards} rött`
+            : isYellowCards && t.yellowCards != null
+              ? `${t.yellowCards} gula`
+              : null,
       resultNote: t.resultNote,
+      settledAt:
+        status === "won" || status === "lost"
+          ? t.settledAt || tippedAt
+          : t.settledAt || null,
     }];
   });
 }
@@ -3818,9 +3880,9 @@ function HistoryView({
 
         {!library && (
           <p className="panel-lead">
-            Välj ett bibliotek per spelform. Bara matcher som startat eller är
-            klara (8 h), inga framtida som “väntar”. 192 kr-system live via
-            Flashscore.
+            Välj bibliotek per spelform. Pågående tips ~{TIP_HISTORY_PENDING_HOURS}{" "}
+            h · avgjorda sparas {TIP_HISTORY_SETTLED_DAYS} dagar. Kumulativ
+            statistik räknas separat och försvinner inte. Inga framtida matcher.
           </p>
         )}
 
@@ -3828,6 +3890,41 @@ function HistoryView({
 
         {displayHistory && !loading && !library && (
           <>
+            {(() => {
+              const cum = totalsFromStats(loadResultStats());
+              return (
+                <div className="history-stats-block">
+                  <h3 className="history-stats-heading">
+                    Statistik totalt (sparad)
+                  </h3>
+                  <div className="history-totals history-totals-cumulative">
+                    <div>
+                      <strong>{cum.won}</strong>
+                      <span>rätt</span>
+                    </div>
+                    <div>
+                      <strong>{cum.lost}</strong>
+                      <span>fel</span>
+                    </div>
+                    <div>
+                      <strong>
+                        {cum.hitPct != null ? `${cum.hitPct}%` : "–"}
+                      </strong>
+                      <span>träffsäkerhet</span>
+                    </div>
+                    <div>
+                      <strong>
+                        {cum.systemsWon}G/{cum.systemsLost}R
+                      </strong>
+                      <span>system</span>
+                    </div>
+                  </div>
+                  <h3 className="history-stats-heading">
+                    Senaste perioden ({TIP_HISTORY_SETTLED_DAYS} dagar)
+                  </h3>
+                </div>
+              );
+            })()}
             <div className="history-totals">
               <div>
                 <strong>{displayHistory.totals.won}</strong>
@@ -3879,12 +3976,27 @@ function HistoryView({
                   >
                     <span className="history-library-name">{col.label}</span>
                     <span className="history-library-meta">
-                      {games.length} tipp{games.length === 1 ? "" : "ar"}
-                      {picks.length > 0
-                        ? ` · ${won} rätt · ${lost} fel${
-                            pending > 0 ? ` · ${pending} väntar` : ""
-                          }`
-                        : " · tomt"}
+                      {(() => {
+                        const cumP =
+                          loadResultStats().byProduct[col.id] || null;
+                        const cumLabel =
+                          cumP && cumP.won + cumP.lost > 0
+                            ? ` · totalt ${cumP.won}R/${cumP.lost}F${
+                                cumP.systemsWon + cumP.systemsLost > 0
+                                  ? ` · system ${cumP.systemsWon}G/${cumP.systemsLost}R`
+                                  : ""
+                              }`
+                            : "";
+                        return `${games.length} tipp${
+                          games.length === 1 ? "" : "ar"
+                        }${
+                          picks.length > 0
+                            ? ` · ${won} rätt · ${lost} fel${
+                                pending > 0 ? ` · ${pending} väntar` : ""
+                              }`
+                            : " · tomt"
+                        }${cumLabel}`;
+                      })()}
                     </span>
                     <span className="history-library-open">Öppna bibliotek →</span>
                   </button>
@@ -3992,14 +4104,18 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
         <p className="panel-lead">
           <strong>{picksHockey} tips</strong> ishockey · 1X2 (regulation, X
           efter 60 min) – samma analyslager som Powerplay: tabell,
-          matchbelastning, vila, multi-book/överodds och målanalys. Tipsen
-          ligger kvar <strong>{retention} timmar</strong>.
+          matchbelastning, vila, multi-book/överodds och målanalys. Pågående ~
+          {TIP_HISTORY_PENDING_HOURS} h · avgjorda {TIP_HISTORY_SETTLED_DAYS}{" "}
+          dagar i Resultat.
           {tip.eligibleHockey1x2Count != null
             ? ` Analyserat · ${tip.eligibleHockey1x2Count} klarade filtret`
             : ""}
-          {tracked.length > 0
-            ? ` · ${retention}h: ${won} rätt / ${lost} fel`
-            : ""}
+          {tracked.length > 0 ? ` · perioden: ${won} rätt / ${lost} fel` : ""}
+          {(() => {
+            const cum = loadResultStats().byProduct.hockey_1x2;
+            if (!cum || cum.won + cum.lost === 0) return "";
+            return ` · totalt ${cum.won}R/${cum.lost}F`;
+          })()}
           .
         </p>
         <ul className="alert-list table-alerts">
@@ -4299,9 +4415,9 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
           {picksPerDay} Över 1,5 + {picksPerDay} fotboll-<strong>1X2</strong> +{" "}
           {picksCards} <strong>rött kort</strong> + {picksCards}{" "}
           <strong>antal gula kort</strong>. Ishockey under{" "}
-          <strong>Hockey 9</strong>. Tipsen ligger kvar{" "}
-          <strong>{retention} timmar</strong>. Analyserat {tip.analyzedCount} ·
-          Ö1,5 {tip.eligibleCount}
+          <strong>Hockey 9</strong>. Pågående ~{TIP_HISTORY_PENDING_HOURS} h ·
+          avgjorda {TIP_HISTORY_SETTLED_DAYS} dagar i Resultat. Analyserat{" "}
+          {tip.analyzedCount} · Ö1,5 {tip.eligibleCount}
           {tip.eligible1x2Count != null
             ? ` · 1X2 ${tip.eligible1x2Count}`
             : ""}
@@ -4313,8 +4429,13 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
             : ""}{" "}
           klarade filtret
           {tracked.length > 0
-            ? ` · ${retention}h: ${won} rätt / ${lost} fel`
+            ? ` · perioden: ${won} rätt / ${lost} fel`
             : ""}
+          {(() => {
+            const cum = loadResultStats().byProduct.oddset;
+            if (!cum || cum.won + cum.lost === 0) return "";
+            return ` · totalt ${cum.won}R/${cum.lost}F`;
+          })()}
           .
         </p>
         <ul className="alert-list table-alerts">
@@ -4471,10 +4592,12 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
 
       {history.length > 0 && (
         <section className="panel">
-          <h2>Tips senaste {retention} h ({history.length})</h2>
+          <h2>
+            Sparade tips · {TIP_HISTORY_SETTLED_DAYS} dagar ({history.length})
+          </h2>
           <p className="panel-lead">
-            Sparade tips markeras grönt (rätt) eller rött (fel) när matchen är
-            avgjord – och matar nästa analys.
+            Grönt = rätt, rött = fel. Avgjorda tips sparas och räknas in i
+            Resultat-statistiken.
           </p>
           <div className="match-cards">
             {history.map((c, i) => (
@@ -5413,6 +5536,9 @@ export default function App() {
       );
       saveLocalHistoryPicks(merged);
 
+      const viewModel = buildHistoryViewModel(merged, json.games);
+      recordHistoryIntoStats(viewModel.picks, viewModel.games);
+
       // Spegla settlade Oddset-rader tillbaka till Oddset-localStorage
       const settledOddset = merged.filter(
         (p) => p.product === "oddset" || p.product === "hockey_1x2"
@@ -5428,7 +5554,11 @@ export default function App() {
           const id =
             t.market === "1x2"
               ? `oddset:${t.eventId}:1x2:${t.pick1x2 || "1"}`
-              : `oddset:${t.eventId}:over`;
+              : t.market === "red_card"
+                ? `oddset:${t.eventId}:red_card`
+                : t.market === "yellow_cards"
+                  ? `oddset:${t.eventId}:yellow_cards:${t.line ?? "?"}`
+                  : `oddset:${t.eventId}:over`;
           const h = byEvent.get(id);
           if (!h) return t;
           if (h.status !== "won" && h.status !== "lost" && h.status !== "live") {
@@ -5460,13 +5590,15 @@ export default function App() {
         }
       }
 
-      setHistory(buildHistoryViewModel(merged, json.games));
+      setHistory(viewModel);
     } catch {
       const picks = mergeHistoryPickLists(
         loadLocalHistoryPicks(),
         historySeedPicks
       );
-      setHistory(buildHistoryViewModel(picks));
+      const fallback = buildHistoryViewModel(picks);
+      recordHistoryIntoStats(fallback.picks, fallback.games);
+      setHistory(fallback);
     } finally {
       setHistoryLoading(false);
     }
@@ -5487,54 +5619,64 @@ export default function App() {
           ]);
         }
 
-        // Oddset: tvinga settlement av väntande tips innan Resultat visas
-        const localOddset = loadOddsetLocalTips();
-        if (localOddset.length) {
-          try {
-            const oddRes = await fetch("/api/oddset?fresh=1", {
-              method: "POST",
-              cache: "no-store",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                clientTips: localOddset,
-                clientLessons: loadOddsetLocalLessons(),
-              }),
-            });
-            if (oddRes.ok) {
-              const oddJson = (await oddRes.json()) as OddsetDayTip;
-              const mergedTips = mergeOddsetTracked(
-                localOddset,
-                oddJson.tracked
-              );
-              saveOddsetLocalTips(mergedTips);
-              saveLocalHistoryPicks([
-                ...loadLocalHistoryPicks(),
-                ...oddsetToHistoryPicks(
-                  mergedTips,
-                  oddJson.generatedAt || tippedAt
-                ),
-              ]);
-              if (oddset || product === "oddset" || product === "hockey9") {
-                setOddset({
-                  ...(oddJson as OddsetDayTip),
-                  tracked: mergedTips,
-                });
-              }
+        // Oddset/Hockey: alltid hämta + settla (även utan lokala tips)
+        try {
+          const localOddset = loadOddsetLocalTips();
+          const oddRes = await fetch("/api/oddset?fresh=1", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              clientTips: localOddset,
+              clientLessons: loadOddsetLocalLessons(),
+            }),
+          });
+          if (oddRes.ok) {
+            const oddJson = (await oddRes.json()) as OddsetDayTip;
+            const mergedTips = mergeOddsetTracked(
+              localOddset,
+              oddJson.tracked
+            );
+            saveOddsetLocalTips(mergedTips);
+            saveLocalHistoryPicks([
+              ...loadLocalHistoryPicks(),
+              ...oddsetToHistoryPicks(
+                mergedTips,
+                oddJson.generatedAt || tippedAt
+              ),
+            ]);
+            if (oddset || product === "oddset" || product === "hockey9") {
+              setOddset({
+                ...(oddJson as OddsetDayTip),
+                tracked: mergedTips,
+              });
             }
-          } catch {
-            /* ignore */
           }
+        } catch {
+          /* ignore */
         }
 
-        const [ppRes, toppRes, v75Res, v64Res, twinRes] = await Promise.all([
+        const [
+          ppRes,
+          toppRes,
+          strykRes,
+          euroRes,
+          malRes,
+          v75Res,
+          v64Res,
+          twinRes,
+        ] = await Promise.all([
           fetch("/api/draws?product=powerplay", { cache: "no-store" }),
           fetch("/api/draws?product=topptipset", { cache: "no-store" }),
+          fetch("/api/draws?product=stryktipset", { cache: "no-store" }),
+          fetch("/api/draws?product=europatipset", { cache: "no-store" }),
+          fetch("/api/draws?product=maltipset", { cache: "no-store" }),
           fetch("/api/v75", { cache: "no-store" }),
           fetch("/api/v64", { cache: "no-store" }),
           fetch("/api/tvilling", { cache: "no-store" }),
         ]);
         const extra: HistoryPick[] = [];
-        for (const res of [ppRes, toppRes]) {
+        for (const res of [ppRes, toppRes, strykRes, euroRes, malRes]) {
           if (!res.ok) continue;
           const json = (await res.json()) as {
             generatedAt?: string;

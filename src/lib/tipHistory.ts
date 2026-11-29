@@ -4,8 +4,10 @@ import type { Outcome } from "./types";
 import {
   TIP_HISTORY_RETENTION_HOURS,
   TIP_HISTORY_RETENTION_MS,
+  TIP_HISTORY_SETTLED_DAYS,
   historyRetentionAnchorMs,
   isFutureHistoryPick,
+  isWithinHistoryRetention,
   productHistoryLabel,
   systemWinThreshold,
   type HistoryGameSummary,
@@ -25,8 +27,10 @@ export type {
 export {
   TIP_HISTORY_RETENTION_HOURS,
   TIP_HISTORY_RETENTION_MS,
+  TIP_HISTORY_SETTLED_DAYS,
   historyRetentionAnchorMs,
   isFutureHistoryPick,
+  isWithinHistoryRetention,
   productHistoryLabel,
   systemWinThreshold,
 };
@@ -45,11 +49,7 @@ const PRODUCT_SLUG: Record<SvenskaSpelHistoryProduct, string> = {
 };
 
 function prune(picks: HistoryPick[], now = Date.now()): HistoryPick[] {
-  return picks.filter((p) => {
-    if (isFutureHistoryPick(p, now)) return false;
-    const at = historyRetentionAnchorMs(p);
-    return Number.isFinite(at) && now - at <= TIP_HISTORY_RETENTION_MS;
-  });
+  return picks.filter((p) => isWithinHistoryRetention(p, now));
 }
 
 /** Tolka 1X2 från "2" eller "1-2". */

@@ -128,11 +128,18 @@ export type TipHistoryResponse = {
   };
 };
 
-export const TIP_HISTORY_RETENTION_MS = 8 * 60 * 60 * 1000;
-export const TIP_HISTORY_RETENTION_HOURS = 8;
+/** Pågående / live tips: synliga 48 h efter kickoff/tipp. */
+export const TIP_HISTORY_PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+/** Avgjorda tips (rätt/fel): sparas 14 dagar för statistik. */
+export const TIP_HISTORY_SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+/** Bakåtkompatibelt alias – UI visar främst settled-fönstret. */
+export const TIP_HISTORY_RETENTION_MS = TIP_HISTORY_SETTLED_RETENTION_MS;
+export const TIP_HISTORY_RETENTION_HOURS = 14 * 24;
+export const TIP_HISTORY_PENDING_HOURS = 48;
+export const TIP_HISTORY_SETTLED_DAYS = 14;
 
 /**
- * Behåll tips 8 h efter att spelet är färdigt / startat.
+ * Ankare för retention: avgjorda = settledAt, övriga = kickoff/tippedAt.
  * Framtida matcher (kickoff > nu) hör inte hemma i resultat.
  */
 export function historyRetentionAnchorMs(p: HistoryPick): number {
@@ -148,6 +155,25 @@ export function historyRetentionAnchorMs(p: HistoryPick): number {
     return Math.max(kick, tipped);
   }
   return Number.isFinite(kick) ? kick : tipped;
+}
+
+/** Retentionfönster beroende på om tipset är avgjort. */
+export function historyRetentionWindowMs(p: HistoryPick): number {
+  if (p.status === "won" || p.status === "lost") {
+    return TIP_HISTORY_SETTLED_RETENTION_MS;
+  }
+  return TIP_HISTORY_PENDING_RETENTION_MS;
+}
+
+/** true om tipset fortfarande ska sparas i resultatbiblioteket. */
+export function isWithinHistoryRetention(
+  p: HistoryPick,
+  now = Date.now()
+): boolean {
+  if (isFutureHistoryPick(p, now)) return false;
+  const at = historyRetentionAnchorMs(p);
+  if (!Number.isFinite(at)) return false;
+  return now - at <= historyRetentionWindowMs(p);
 }
 
 /** true om matchen/tippet fortfarande ligger i framtiden. */

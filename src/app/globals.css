@@ -1311,6 +1311,25 @@ a.product-btn:hover {
   font-size: 0.75rem;
 }
 
+.history-stats-block {
+  margin: 0 0 0.85rem;
+}
+
+.history-stats-heading {
+  margin: 0.55rem 0 0.35rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  opacity: 0.72;
+  font-weight: 650;
+}
+
+.history-totals-cumulative {
+  margin-bottom: 0.35rem;
+  border-color: rgba(120, 200, 255, 0.28);
+  background: rgba(120, 200, 255, 0.06);
+}
+
 .oddset-cards-top .oddset-cards-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

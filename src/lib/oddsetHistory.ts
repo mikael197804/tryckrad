@@ -18,7 +18,9 @@ export type OddsetTrackedTip = OddsetCandidate & {
   resultNote: string | null;
 };
 
-const RETENTION_MS = 8 * 60 * 60 * 1000;
+/** Pågående tips: 48 h. Avgjorda: 14 dagar (statistik). */
+const PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+const SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const STORE_PATH = path.join("/tmp", "mikaels-oddset-history.json");
 
 export function oddsetTipKey(
@@ -53,9 +55,25 @@ function store(): GlobalStore {
 
 function prune(tips: OddsetTrackedTip[], now = Date.now()): OddsetTrackedTip[] {
   return tips.filter((t) => {
+    if (t.outcome === "won" || t.outcome === "lost") {
+      const settled = t.settledAt ? Date.parse(t.settledAt) : NaN;
+      const kick = Date.parse(t.kickoff);
+      const at = Number.isFinite(settled)
+        ? settled
+        : Number.isFinite(kick)
+          ? kick
+          : Date.parse(t.tippedAt);
+      return Number.isFinite(at) && now - at <= SETTLED_RETENTION_MS;
+    }
     const tipped = Date.parse(t.tippedAt);
-    if (!Number.isFinite(tipped)) return false;
-    return now - tipped <= RETENTION_MS;
+    const kick = Date.parse(t.kickoff);
+    const at =
+      Number.isFinite(kick) && Number.isFinite(tipped)
+        ? Math.max(kick, tipped)
+        : Number.isFinite(kick)
+          ? kick
+          : tipped;
+    return Number.isFinite(at) && now - at <= PENDING_RETENTION_MS;
   });
 }
 
@@ -129,7 +147,7 @@ function toTracked(
   };
 }
 
-/** Spara/uppdatera dagens tips så de syns i 8 h. */
+/** Spara/uppdatera tips (pågående 48 h, avgjorda 14 dagar). */
 export async function rememberOddsetTips(
   selected: OddsetCandidate[],
   tippedAt = new Date().toISOString()
@@ -157,20 +175,16 @@ export async function importOddsetTips(
   for (const raw of tips) {
     if (!raw?.eventId || !raw.home || !raw.away || !raw.kickoff) continue;
     const tippedAt = raw.tippedAt || nowIso;
-    const tippedMs = Date.parse(tippedAt);
-    if (!Number.isFinite(tippedMs) || Date.now() - tippedMs > RETENTION_MS) {
-      continue;
-    }
     const key = oddsetTipKey(raw);
     const prev = byId.get(key);
-    byId.set(
-      key,
-      toTracked(
-        raw,
-        tippedAt,
-        prev ? { ...prev, tippedAt: prev.tippedAt } : undefined
-      )
+    const candidate = toTracked(
+      raw,
+      tippedAt,
+      prev ? { ...prev, tippedAt: prev.tippedAt } : undefined
     );
+    // Låt prune avgöra retention (avgjorda behålls längre)
+    if (!prune([candidate]).length) continue;
+    byId.set(key, candidate);
   }
   s.tips = prune([...byId.values()]);
   await persist();
@@ -367,4 +381,5 @@ export async function listTrackedOddsetTips(): Promise<OddsetTrackedTip[]> {
   );
 }
 
-export const ODDSET_TIP_RETENTION_HOURS = 8;
+/** UI: pågående tips ~48 h (avgjorda sparas 14 dagar i resultat). */
+export const ODDSET_TIP_RETENTION_HOURS = 48;

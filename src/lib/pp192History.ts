@@ -10,7 +10,8 @@ import type { HistoryPick, HistoryProduct } from "./tipHistoryShared";
  */
 
 const STORE_PATH = path.join("/tmp", "mikaels-daily192-history.json");
-const RETENTION_MS = 8 * 60 * 60 * 1000;
+const PENDING_RETENTION_MS = 48 * 60 * 60 * 1000;
+const SETTLED_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DAILY_PRODUCTS = new Set<HistoryProduct>(["powerplay", "topptipset"]);
 
@@ -55,7 +56,12 @@ function prune(picks: HistoryPick[], now = Date.now()): HistoryPick[] {
     const kick = p.kickoff ? Date.parse(p.kickoff) : NaN;
     if (Number.isFinite(kick) && kick > now) return false;
     const at = anchorMs(p);
-    return Number.isFinite(at) && now - at <= RETENTION_MS;
+    if (!Number.isFinite(at)) return false;
+    const window =
+      p.status === "won" || p.status === "lost"
+        ? SETTLED_RETENTION_MS
+        : PENDING_RETENTION_MS;
+    return now - at <= window;
   });
 }
 
