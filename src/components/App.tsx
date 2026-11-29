@@ -2798,6 +2798,9 @@ function MyCouponView({
 
   const effectivePayoutKr = payoutOverrideKr ?? payout.highKr;
 
+  const isMatchFinished = (m: MatchAnalysis | undefined): boolean =>
+    Boolean(m?.facit?.status === "ft" && m.facit.outcome);
+
   const resolveFacit = (
     m: MatchAnalysis
   ): {
@@ -2805,6 +2808,7 @@ function MyCouponView({
     source: "ft" | "user" | "live" | "none";
     label: string;
   } => {
+    // Klara matcher: alltid officiellt FT – går inte att byta.
     if (m.facit?.status === "ft" && m.facit.outcome) {
       return {
         outcome: m.facit.outcome,
@@ -2812,9 +2816,10 @@ function MyCouponView({
         label: `FT ${m.facit.homeGoals}–${m.facit.awayGoals}`,
       };
     }
+    // Kvarvarande: manuellt utfall (simulerat) mot din tipprad.
     const user = facitByEvent[m.eventNumber];
     if (user === "1" || user === "X" || user === "2") {
-      return { outcome: user, source: "user", label: "Ditt facit" };
+      return { outcome: user, source: "user", label: "Simulerat utfall" };
     }
     if (m.facit?.status === "live" && m.facit.outcome) {
       return {
@@ -2896,6 +2901,9 @@ function MyCouponView({
   };
 
   const setFacit = (eventNumber: number, outcome: Outcome | "") => {
+    const match = draw.matches.find((m) => m.eventNumber === eventNumber);
+    // Klara matcher får inte manuellt utfall.
+    if (isMatchFinished(match)) return;
     setFacitByEvent((prev) => {
       const cur = prev[eventNumber] || "";
       if (cur === outcome) return { ...prev, [eventNumber]: "" };
@@ -2919,18 +2927,23 @@ function MyCouponView({
   };
 
   const applyOfficialFacit = () => {
+    // Rensa manuellt facit på klara matcher (FT styr dem) och behåll
+    // simulerat utfall bara på matcher som fortfarande är kvar.
     setFacitByEvent((prev) => {
-      const next = { ...prev };
+      const next: Record<number, Outcome | ""> = {};
       for (const m of draw.matches) {
-        if (m.facit?.status === "ft" && m.facit.outcome) {
-          next[m.eventNumber] = m.facit.outcome;
-        }
+        if (isMatchFinished(m)) continue;
+        const v = prev[m.eventNumber];
+        if (v === "1" || v === "X" || v === "2") next[m.eventNumber] = v;
       }
       return next;
     });
   };
 
-  const clearUserFacit = () => setFacitByEvent({});
+  const clearUserFacit = () => {
+    // Simulerat utfall på kvarvarande rensas; klara matcher styrs av FT.
+    setFacitByEvent({});
+  };
 
   return (
     <div className="coupon rise my-coupon">
@@ -2938,8 +2951,8 @@ function MyCouponView({
         <div>
           <h3>Min rad · rättningsmall</h3>
           <div style={{ color: "rgba(223,247,234,0.75)", fontSize: "0.85rem" }}>
-            Fyll i tippet, lås raden, sätt facit per match och justera utdelning
-            för att se vinst beroende på hur matcherna går.
+            Fyll tippet och lås raden. Klara matcher är låsta – sätt utfall bara
+            på kvarvarande matcher. Rättning och utdelning gäller din tipprad.
           </div>
         </div>
         <div className="coupon-cost">
@@ -3067,22 +3080,23 @@ function MyCouponView({
           className="system-btn"
           onClick={applyOfficialFacit}
         >
-          Hämta officiellt facit
+          Synka klara matcher
         </button>
         <button type="button" className="system-btn" onClick={clearUserFacit}>
-          Rensa facit
+          Rensa simulerat
         </button>
       </div>
 
       {locked && (
         <p className="my-row-lock-note">
-          Tippraden är låst – 1X2 ändrar inte tippet. Sätt facit till vänster för
-          rättning / simulering.
+          Tippraden är låst. Sätt utfall (1X2) bara på matcher som inte är klara
+          – rättning sker mot din tipprad.
         </p>
       )}
 
       {picks.map((p) => {
         const m = draw.matches.find((x) => x.eventNumber === p.eventNumber);
+        const finished = isMatchFinished(m);
         const resolved = m
           ? resolveFacit(m)
           : { outcome: null, source: "none" as const, label: "" };
@@ -3095,6 +3109,7 @@ function MyCouponView({
         const rowClass = [
           "coupon-row",
           "my-coupon-correct-row",
+          finished ? "facit-finished" : "",
           resolved.source === "live" ? "facit-live" : "",
           tipHit && resolved.source !== "live" ? "facit-hit" : "",
           tipMiss ? "facit-miss" : "",
@@ -3102,8 +3117,6 @@ function MyCouponView({
         ]
           .filter(Boolean)
           .join(" ");
-        const officialFt =
-          m?.facit?.status === "ft" && Boolean(m.facit.outcome);
         return (
           <div className={rowClass} key={p.eventNumber}>
             <strong>{p.eventNumber}</strong>
@@ -3131,41 +3144,67 @@ function MyCouponView({
                       .join(" · ")}`
                   : ""}
                 {resolved.label ? ` · ${resolved.label}` : ""}
+                {finished
+                  ? tipHit
+                    ? " · rätt på din rad"
+                    : tipMiss
+                      ? " · fel på din rad"
+                      : ""
+                  : ""}
               </div>
-              <div className="my-coupon-facit-row">
-                <span className="my-coupon-facit-label">Facit</span>
-                {(["1", "X", "2"] as Outcome[]).map((o) => {
-                  const on =
-                    resolved.outcome === o &&
-                    (resolved.source === "user" ||
-                      resolved.source === "ft" ||
-                      resolved.source === "live");
-                  return (
-                    <button
-                      key={`f-${o}`}
-                      type="button"
-                      className={`mark mark-btn facit-mark${
-                        on ? " filled" : ""
-                      }${resolved.source === "live" && on ? " live" : ""}${
-                        resolved.source === "ft" && on ? " ft" : ""
-                      }`}
-                      disabled={officialFt}
-                      aria-pressed={on}
-                      aria-label={`Facit match ${p.eventNumber} ${o}`}
-                      onClick={() => {
-                        if (officialFt) return;
-                        setFacit(p.eventNumber, o);
-                      }}
-                    >
-                      {o}
-                    </button>
-                  );
-                })}
-              </div>
+              {finished ? (
+                <div className="my-coupon-facit-row my-coupon-facit-locked">
+                  <span className="my-coupon-facit-label">Utfall</span>
+                  {(["1", "X", "2"] as Outcome[]).map((o) => {
+                    const on = resolved.outcome === o;
+                    return (
+                      <span
+                        key={`f-${o}`}
+                        className={`mark facit-mark${on ? " filled ft" : ""}`}
+                        aria-hidden={!on}
+                      >
+                        {o}
+                      </span>
+                    );
+                  })}
+                  <span className="my-coupon-facit-hint">Klar – låst</span>
+                </div>
+              ) : (
+                <div className="my-coupon-facit-row">
+                  <span className="my-coupon-facit-label">Utfall</span>
+                  {(["1", "X", "2"] as Outcome[]).map((o) => {
+                    const on =
+                      resolved.outcome === o &&
+                      (resolved.source === "user" ||
+                        resolved.source === "live");
+                    return (
+                      <button
+                        key={`f-${o}`}
+                        type="button"
+                        className={`mark mark-btn facit-mark${
+                          on ? " filled" : ""
+                        }${resolved.source === "live" && on ? " live" : ""}`}
+                        aria-pressed={on}
+                        aria-label={`Utfall match ${p.eventNumber} ${o}`}
+                        onClick={() => setFacit(p.eventNumber, o)}
+                      >
+                        {o}
+                      </button>
+                    );
+                  })}
+                  <span className="my-coupon-facit-hint">Kvar – din rad</span>
+                </div>
+              )}
             </div>
             <div
               className="coupon-marks"
-              title={locked ? "Tipprad låst" : undefined}
+              title={
+                locked
+                  ? "Tipprad låst"
+                  : finished
+                    ? "Match klar – tippet sparas men utfallet är låst"
+                    : undefined
+              }
             >
               {(["1", "X", "2"] as Outcome[]).map((o) => (
                 <button
@@ -3175,7 +3214,7 @@ function MyCouponView({
                     p.outcomes.includes(o) ? "filled" : ""
                   }`}
                   aria-pressed={p.outcomes.includes(o)}
-                  aria-label={`Match ${p.eventNumber} tecken ${o}`}
+                  aria-label={`Match ${p.eventNumber} tipp ${o}`}
                   disabled={locked}
                   onClick={() => toggle(p.eventNumber, o)}
                 >

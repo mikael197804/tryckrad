@@ -1820,6 +1820,32 @@ button.mark.mark-btn.filled:hover {
   margin-right: 0.15rem;
 }
 
+.my-coupon-facit-hint {
+  font-size: 0.7rem;
+  color: rgba(223, 247, 234, 0.5);
+  margin-left: 0.25rem;
+}
+
+.my-coupon-facit-locked .mark.facit-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.7rem;
+  height: 1.7rem;
+  font-size: 0.78rem;
+  border-radius: 6px;
+  border: 1px solid rgba(223, 247, 234, 0.18);
+  opacity: 0.45;
+}
+
+.my-coupon-facit-locked .mark.facit-mark.filled {
+  opacity: 1;
+  border-style: solid;
+  background: rgba(120, 220, 160, 0.35);
+  border-color: rgba(120, 220, 160, 0.85);
+  color: rgba(223, 247, 234, 0.95);
+}
+
 button.mark.mark-btn.facit-mark {
   min-width: 1.7rem;
   height: 1.7rem;
