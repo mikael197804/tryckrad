@@ -18,15 +18,25 @@ export function minPayoutForProduct(product: string | null | undefined): number 
   return MIN_PAYOUT_KR;
 }
 
-/** Andel av omsättningen som går till max-rätt-potten (schablon). */
+/**
+ * Andel av omsättningen till max-rätt-potten.
+ * Topptipset/Powerplay: officiellt 70 % till 8-rätt (1 % rullpott separat).
+ * Stryk/Europa: schablon för 13-rättspotten (totalt ~65 % vinstmedel, flera grupper).
+ */
 const TIER_SHARE: Record<string, number> = {
-  powerplay: 0.42,
-  topptipset: 0.42,
+  powerplay: 0.7,
+  topptipset: 0.7,
   stryktipset: 0.28,
   europatipset: 0.28,
   hockey9: 0.4,
   default: 0.35,
 };
+
+/** Poolspel där utdelning = (omsättning × 70 %) / vinnarrader. */
+function isOmsattningsPoolProduct(product: string): boolean {
+  const p = product.toLowerCase();
+  return p === "topptipset" || p === "powerplay";
+}
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n));
@@ -116,6 +126,8 @@ function payoutForPath(args: {
   oddsBasedKr: number;
   folkBasedKr: number;
   highSideKr: number;
+  potKr: number;
+  estimatedWinningRows: number;
 } {
   const product = String(args.product || "default").toLowerCase();
   const share = TIER_SHARE[product] ?? TIER_SHARE.default;
@@ -126,6 +138,7 @@ function payoutForPath(args: {
   let oddsProduct = 1;
   let folkShare = 1;
   let used = 0;
+  let folkUsed = 0;
 
   for (const pick of args.picks) {
     const m = byEvent.get(pick.eventNumber);
@@ -137,10 +150,13 @@ function payoutForPath(args: {
       oddsProduct *= od;
       used++;
     }
-    folkShare *= clamp(folk / 100, 0.01, 0.95);
+    if (folk > 0) {
+      folkShare *= clamp(folk / 100, 0.01, 0.95);
+      folkUsed++;
+    }
   }
 
-  if (used === 0) {
+  if (used === 0 && folkUsed === 0) {
     return {
       estimatedKr: 0,
       oddsProduct: 1,
@@ -148,19 +164,47 @@ function payoutForPath(args: {
       oddsBasedKr: 0,
       folkBasedKr: 0,
       highSideKr: 0,
+      potKr: 0,
+      estimatedWinningRows: 0,
     };
   }
 
-  const oddsBasedKr = share * rowPrice * oddsProduct;
+  // Oddsbaserad schablon (när streck/omsättning saknas).
+  const oddsBasedKr =
+    used > 0 ? share * rowPrice * oddsProduct : 0;
+
+  // Omsättningsbaserad: potten = omsättning × share, delad på förväntade
+  // vinnarrader ≈ (omsättning/radpris) × folkandel.
+  // Förenklas till (share × radpris) / folkShare – samma som SS poolformel.
+  const hasFolk = folkUsed > 0 && folkUsed >= Math.max(1, Math.ceil(used * 0.5));
   let folkBasedKr = oddsBasedKr;
-  if (netSale != null && netSale > 0 && folkShare > 0) {
-    const rowsSold = Math.max(1, netSale / rowPrice);
-    const winningRows = Math.max(0.01, rowsSold * folkShare);
-    folkBasedKr = (netSale * share) / winningRows;
+  let potKr = 0;
+  let estimatedWinningRows = 0;
+  if (hasFolk) {
+    folkBasedKr = (share * rowPrice) / folkShare;
+    if (netSale != null && netSale > 0) {
+      potKr = netSale * share;
+      const rowsSold = Math.max(1, netSale / rowPrice);
+      estimatedWinningRows = Math.max(0.01, rowsSold * folkShare);
+      // Explicit pot/vinnare (samma tal, synlig via omsättning).
+      folkBasedKr = potKr / estimatedWinningRows;
+    }
   }
 
-  const estimatedKr = blendPayoutKr(oddsBasedKr, folkBasedKr);
-  const highSideKr = Math.round(Math.max(oddsBasedKr, folkBasedKr, estimatedKr));
+  const poolProduct = isOmsattningsPoolProduct(product);
+  // Topp/PP: när streck finns, lita på omsättningsformeln (realistiskt).
+  const estimatedKr =
+    poolProduct && hasFolk
+      ? Math.round(folkBasedKr)
+      : blendPayoutKr(
+          Math.max(1, oddsBasedKr),
+          Math.max(1, hasFolk ? folkBasedKr : oddsBasedKr)
+        );
+  const highSideKr = Math.round(
+    poolProduct && hasFolk
+      ? Math.max(folkBasedKr, estimatedKr)
+      : Math.max(oddsBasedKr, hasFolk ? folkBasedKr : 0, estimatedKr)
+  );
   return {
     estimatedKr,
     oddsProduct: Math.round(oddsProduct * 100) / 100,
@@ -168,15 +212,22 @@ function payoutForPath(args: {
     oddsBasedKr: Math.round(oddsBasedKr),
     folkBasedKr: Math.round(folkBasedKr),
     highSideKr,
+    potKr: Math.round(potKr),
+    estimatedWinningRows:
+      estimatedWinningRows > 0
+        ? Math.round(estimatedWinningRows * 10) / 10
+        : 0,
   };
 }
 
 /**
- * Beräkna utdelning vid max rätt så att odds och omsättning stämmer.
+ * Beräkna utdelning vid max rätt.
  *
- * folkBased ≈ (omsättning × potshare) / (sålda rader × folkandel)
- * oddsBased ≈ potshare × radpris × oddsprodukt
- * blended = geometriskt medel → “odds till omsättning stämmer”
+ * Topptipset/Powerplay (omsättningspool):
+ *   utdelning ≈ (omsättning × 70 %) / förväntade vinnarrader
+ *   där vinnarrader ≈ sålda rader × folkandel för tipset.
+ *
+ * Övriga: blanda odds×omsättning som tidigare.
  */
 export function estimateMaxPayout(args: {
   product: string;
@@ -187,10 +238,12 @@ export function estimateMaxPayout(args: {
 }): MaxPayoutEstimate {
   const product = String(args.product || "default").toLowerCase();
   const minKr = minPayoutForProduct(product);
+  const poolOms = isOmsattningsPoolProduct(product);
   const highPath = payoutForPath({ ...args, product, mode: "high" });
   const lowPath = payoutForPath({ ...args, product, mode: "low" });
+  const netSaleKr = parseNetSaleKr(args.netSale);
 
-  if (highPath.estimatedKr <= 0 && highPath.oddsBasedKr <= 0) {
+  if (highPath.estimatedKr <= 0 && highPath.oddsBasedKr <= 0 && highPath.folkBasedKr <= 0) {
     return {
       estimatedKr: 0,
       lowKr: 0,
@@ -201,28 +254,55 @@ export function estimateMaxPayout(args: {
       folkBasedKr: 0,
       meetsMin: false,
       minKr,
-      note: "Saknar odds för utdelningsestimat.",
+      note: "Saknar odds/streck för utdelningsestimat.",
     };
   }
 
-  // Typisk = geometriskt medel av hög/låg-scenarier; spann = low–high
-  const estimatedKr = blendPayoutKr(
-    highPath.estimatedKr,
-    Math.max(1, lowPath.estimatedKr)
-  );
-  const highKr = Math.max(
-    highPath.highSideKr,
-    highPath.estimatedKr,
-    estimatedKr
-  );
-  const lowKr = Math.min(
-    Math.max(1, lowPath.estimatedKr),
-    highKr
-  );
+  let estimatedKr: number;
+  let highKr: number;
+  let lowKr: number;
+
+  if (poolOms) {
+    // Realistiskt spann från streck/omsättning (inte uppblåst odds-max).
+    highKr = Math.max(
+      1,
+      highPath.folkBasedKr || highPath.estimatedKr,
+      highPath.highSideKr
+    );
+    lowKr = Math.min(
+      Math.max(1, lowPath.folkBasedKr || lowPath.estimatedKr),
+      highKr
+    );
+    estimatedKr = blendPayoutKr(highKr, lowKr);
+  } else {
+    estimatedKr = blendPayoutKr(
+      highPath.estimatedKr,
+      Math.max(1, lowPath.estimatedKr)
+    );
+    highKr = Math.max(
+      highPath.highSideKr,
+      highPath.estimatedKr,
+      estimatedKr
+    );
+    lowKr = Math.min(Math.max(1, lowPath.estimatedKr), highKr);
+  }
+
   const meetsMin = highKr >= minKr;
-  const note = meetsMin
-    ? `Golv ${minKr.toLocaleString("sv-SE")} kr · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid fullträff (odds×omsättning).`
-    : `Spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
+  const sharePct = Math.round((TIER_SHARE[product] ?? TIER_SHARE.default!) * 100);
+  let note: string;
+  if (poolOms && netSaleKr != null && highPath.potKr > 0) {
+    note = meetsMin
+      ? `Omsättning ${Math.round(netSaleKr).toLocaleString("sv-SE")} kr · pott ${highPath.potKr.toLocaleString("sv-SE")} kr (${sharePct} %) · ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid 8 rätt (~${highPath.estimatedWinningRows.toLocaleString("sv-SE")} vinnarrader).`
+      : `Omsättning ${Math.round(netSaleKr).toLocaleString("sv-SE")} kr · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
+  } else if (poolOms) {
+    note = meetsMin
+      ? `Pool ${sharePct} % · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid 8 rätt (streckbaserat, saknar aktuell omsättning).`
+      : `Spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
+  } else {
+    note = meetsMin
+      ? `Golv ${minKr.toLocaleString("sv-SE")} kr · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid fullträff (odds×omsättning).`
+      : `Spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
+  }
 
   return {
     estimatedKr,

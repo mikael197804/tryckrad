@@ -2796,7 +2796,12 @@ function MyCouponView({
     [product, draw.matches, draw.netSale, draw.rowPrice, picks]
   );
 
-  const effectivePayoutKr = payoutOverrideKr ?? payout.highKr;
+  // Topp/PP: typiskt omsättningsestimat (inte optimistic high).
+  const realisticPayoutKr =
+    product === "topptipset" || product === "powerplay"
+      ? payout.estimatedKr || payout.folkBasedKr || payout.highKr
+      : payout.highKr;
+  const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
 
   const isMatchFinished = (m: MatchAnalysis | undefined): boolean =>
     Boolean(m?.facit?.status === "ft" && m.facit.outcome);
@@ -3011,7 +3016,7 @@ function MyCouponView({
             id={`payout-${product}-${draw.drawNumber}`}
             type="text"
             inputMode="decimal"
-            placeholder={`Estimat ${Math.round(payout.highKr).toLocaleString(
+            placeholder={`Estimat ${Math.round(realisticPayoutKr).toLocaleString(
               "sv-SE"
             )}`}
             value={payoutInput}
@@ -3028,8 +3033,8 @@ function MyCouponView({
             type="button"
             className="system-btn"
             onClick={() => {
-              setPayoutInput(String(Math.round(payout.highKr)));
-              setPayoutOverrideKr(Math.round(payout.highKr));
+              setPayoutInput(String(Math.round(realisticPayoutKr)));
+              setPayoutOverrideKr(Math.round(realisticPayoutKr));
             }}
           >
             Använd estimat
@@ -3046,9 +3051,20 @@ function MyCouponView({
           </button>
         </div>
         <p className="panel-lead" style={{ margin: "0.35rem 0 0" }}>
-          Ändra utdelningen manuellt (t.ex. från Svenska Spel) för att se vad
-          raden ger när återstående matcher avgörs.
+          {product === "topptipset" || product === "powerplay"
+            ? "Estimatet följer omsättning × 70 % / förväntade vinnarrader (streck). Justera manuellt om Svenska Spel visar annat."
+            : "Ändra utdelningen manuellt (t.ex. från Svenska Spel) för att se vad raden ger när återstående matcher avgörs."}
         </p>
+        {(product === "topptipset" || product === "powerplay") &&
+          payout.note && (
+            <p
+              className="panel-lead"
+              style={{ margin: "0.25rem 0 0", opacity: 0.85 }}
+              title={payout.note}
+            >
+              {payout.note}
+            </p>
+          )}
       </div>
 
       <div className="my-coupon-actions">
