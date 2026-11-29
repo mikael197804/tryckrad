@@ -344,9 +344,12 @@ export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
           kickoff: tip.kickoff,
         });
         if (!cards) {
+          // Matchen har startat men statistik saknas ännu → orange live
           updated.push({
             ...tip,
-            resultNote: tip.resultNote || "Väntar på kortstatistik…",
+            outcome: "live",
+            settledAt: null,
+            resultNote: tip.resultNote || "Pågår · väntar på kortstatistik…",
           });
           continue;
         }
@@ -360,9 +363,12 @@ export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
         kickoff: tip.kickoff,
       });
       if (!score) {
+        // Startad match utan källa ännu → orange tills slutsignal
         updated.push({
           ...tip,
-          resultNote: tip.resultNote || "Väntar på Flashscore…",
+          outcome: "live",
+          settledAt: null,
+          resultNote: tip.resultNote || "Pågår · väntar på resultat…",
         });
         continue;
       }

@@ -3297,6 +3297,23 @@ function outcomeClass(outcome?: OddsetTrackedTip["outcome"]): string {
   return "oddset-card";
 }
 
+/** Startad men ej avgjord → live (orange) tills grönt/rött. */
+function effectiveOddsetOutcome(
+  tip: Pick<OddsetTrackedTip, "outcome" | "kickoff"> | null | undefined,
+  kickoffFallback?: string
+): OddsetTrackedTip["outcome"] | undefined {
+  if (!tip && !kickoffFallback) return undefined;
+  const outcome = tip?.outcome;
+  if (outcome === "won" || outcome === "lost" || outcome === "live") {
+    return outcome;
+  }
+  const kick = Date.parse(tip?.kickoff || kickoffFallback || "");
+  if (Number.isFinite(kick) && Date.now() >= kick + 60 * 1000) {
+    return "live";
+  }
+  return outcome || "pending";
+}
+
 function OddsetPickCard({
   c,
   index,
@@ -3306,8 +3323,10 @@ function OddsetPickCard({
   index: number;
   tracked?: OddsetTrackedTip;
 }) {
-  const outcome = tracked?.outcome;
-  const resultNote = tracked?.resultNote;
+  const outcome = effectiveOddsetOutcome(tracked, c.kickoff);
+  const resultNote =
+    tracked?.resultNote ||
+    (outcome === "live" ? "Pågår · väntar på slutsignal…" : undefined);
   const is1x2 = c.market === "1x2";
   const isRedCard = c.market === "red_card";
   const isYellowCards = c.market === "yellow_cards";
@@ -3626,12 +3645,20 @@ function HistoryGameCard({
               p.market === "1x2" ? outcomeFromActual(p.actual) : null;
             // Rätt/fel utifrån tipset mot slutsignal – inte bara sparad status
             // (1X mot 2 ska alltid bli Fel även om status felaktigt sagt Rätt).
-            const displayStatus: HistoryPick["status"] =
+            let displayStatus: HistoryPick["status"] =
               p.market === "1x2" && result1x2
                 ? p.pick.includes(result1x2)
                   ? "won"
                   : "lost"
                 : p.status;
+            // Startad men ej avgjord → orange live
+            if (
+              displayStatus === "pending" &&
+              p.kickoff &&
+              Date.now() >= Date.parse(p.kickoff) + 60 * 1000
+            ) {
+              displayStatus = "live";
+            }
             return (
           <li key={p.id} className={`history-pick ${displayStatus}`}>
             <div>
@@ -4357,9 +4384,18 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
               <ol className="oddset-cards-list">
                 {picksRed.map((c) => {
                   const tr = trackedByKey.get(oddsetTrackKey(c));
-                  const outcome = tr?.outcome;
+                  const outcome = effectiveOddsetOutcome(tr, c.kickoff);
                   return (
-                    <li key={oddsetTrackKey(c)}>
+                    <li
+                      key={oddsetTrackKey(c)}
+                      className={
+                        outcome === "won" ||
+                        outcome === "lost" ||
+                        outcome === "live"
+                          ? `oddset-cards-row ${outcome}`
+                          : undefined
+                      }
+                    >
                       <span className="oddset-cards-match">
                         {c.home} – {c.away}
                       </span>
@@ -4372,6 +4408,10 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
                             }`}
                           >
                             {outcome === "won" ? "Rätt" : "Fel"}
+                          </span>
+                        ) : outcome === "live" ? (
+                          <span className="oddset-result-badge live">
+                            Live
                           </span>
                         ) : null}
                       </span>
@@ -4389,9 +4429,18 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
               <ol className="oddset-cards-list">
                 {picksYellow.map((c) => {
                   const tr = trackedByKey.get(oddsetTrackKey(c));
-                  const outcome = tr?.outcome;
+                  const outcome = effectiveOddsetOutcome(tr, c.kickoff);
                   return (
-                    <li key={oddsetTrackKey(c)}>
+                    <li
+                      key={oddsetTrackKey(c)}
+                      className={
+                        outcome === "won" ||
+                        outcome === "lost" ||
+                        outcome === "live"
+                          ? `oddset-cards-row ${outcome}`
+                          : undefined
+                      }
+                    >
                       <span className="oddset-cards-match">
                         {c.home} – {c.away}
                       </span>
@@ -4405,6 +4454,10 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
                             }`}
                           >
                             {outcome === "won" ? "Rätt" : "Fel"}
+                          </span>
+                        ) : outcome === "live" ? (
+                          <span className="oddset-result-badge live">
+                            Live
                           </span>
                         ) : null}
                       </span>

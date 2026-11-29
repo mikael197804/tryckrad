@@ -419,6 +419,15 @@ async function settleOddsetPick(pick: HistoryPick): Promise<HistoryPick> {
   const settled = await settlePickViaFlashscore(pick);
   if (settled) return settled;
   if (!pick.home || !pick.away || !pick.kickoff) return pick;
+  const kick = Date.parse(pick.kickoff);
+  // Startad match utan källa ännu → orange live tills slutsignal
+  if (Number.isFinite(kick) && Date.now() >= kick + 60 * 1000) {
+    return {
+      ...pick,
+      status: "live",
+      resultNote: pick.resultNote || "Pågår · väntar på resultat…",
+    };
+  }
   return {
     ...pick,
     resultNote: pick.resultNote || "Väntar på Flashscore…",
