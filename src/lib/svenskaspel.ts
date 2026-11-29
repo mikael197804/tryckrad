@@ -431,14 +431,58 @@ async function fetchDailyTopptipsetDraws(
   return draws;
 }
 
+/** Hitta senaste föräldra-drawNumber när list-API är tomt eller bara framtida. */
+async function findLatestParentDrawNumber(
+  slug: string,
+  seeds: number[]
+): Promise<number | null> {
+  const hits = (
+    await Promise.all(
+      seeds.map(async (n) => ((await fetchOptionalDraw(slug, n)) ? n : 0))
+    )
+  ).filter((n) => n > 0);
+  if (!hits.length) return null;
+  let best = Math.max(...hits);
+  for (;;) {
+    const probes = [best + 1, best + 2, best + 3, best + 4];
+    const up = (
+      await Promise.all(
+        probes.map(async (n) => ((await fetchOptionalDraw(slug, n)) ? n : 0))
+      )
+    ).filter((n) => n > 0);
+    if (!up.length) break;
+    best = Math.max(...up);
+  }
+  return best;
+}
+
 /** Topptipset via Stryk/Europa relatedDraws (helgkuponger) – rätt slug per nation/kupong. */
-async function fetchRelatedTopptipsetDraws(): Promise<RawDraw[]> {
-  const parents: { slug: string; toppSlug: string; productId: number }[] = [
-    { slug: "stryktipset", toppSlug: "topptipsetstryk", productId: 23 },
-    { slug: "europatipset", toppSlug: "topptipsetextra", productId: 24 },
+async function fetchRelatedTopptipsetDraws(
+  opts?: { compact?: boolean }
+): Promise<RawDraw[]> {
+  const parents: {
+    slug: string;
+    toppSlug: string;
+    productId: number;
+    seeds: number[];
+  }[] = [
+    {
+      slug: "stryktipset",
+      toppSlug: "topptipsetstryk",
+      productId: 23,
+      seeds: [6100, 5800, 5500, 5200, 5000, 4900],
+    },
+    {
+      slug: "europatipset",
+      toppSlug: "topptipsetextra",
+      productId: 24,
+      seeds: [2800, 2700, 2650, 2630, 2600, 2500],
+    },
   ];
   const found: RawDraw[] = [];
   const seen = new Set<string>();
+  // compact: färre stängda föräldrar bakåt (Mallar behöver främst Spelas nu)
+  const back = opts?.compact ? 3 : 8;
 
   async function absorbRelated(parentDraw: RawDraw) {
     for (const rel of parentDraw.relatedDraws ?? []) {
@@ -455,30 +499,46 @@ async function fetchRelatedTopptipsetDraws(): Promise<RawDraw[]> {
   }
 
   for (const parent of parents) {
-    const list = (await fetchJson(
-      `https://api.www.svenskaspel.se/draw/1/${parent.slug}/draws`
-    )) as { draws?: RawDraw[] };
+    let listed: RawDraw[] = [];
+    try {
+      const list = (await fetchJson(
+        `https://api.www.svenskaspel.se/draw/1/${parent.slug}/draws`
+      )) as { draws?: RawDraw[] };
+      listed = list.draws ?? [];
+    } catch {
+      listed = [];
+    }
 
-    const listed = list.draws ?? [];
     for (const parentDraw of listed) {
       await absorbRelated(parentDraw);
     }
 
-    // List-API tappar stängda föräldrar – sondera bakåt så facit syns
+    // List-API tappar stängda / tippstängda föräldrar – sondera bakåt
     const openNums = listed
       .map((d) => d.drawNumber)
       .filter((n) => Number.isFinite(n));
-    const lowestOpen = openNums.length ? Math.min(...openNums) : null;
-    if (lowestOpen != null && lowestOpen > 1) {
+    let cursor =
+      openNums.length > 0 ? Math.min(...openNums) - 1 : null;
+    if (cursor == null) {
+      cursor = await findLatestParentDrawNumber(parent.slug, parent.seeds);
+    }
+    if (cursor != null && cursor >= 1) {
       const probes: number[] = [];
-      for (let n = lowestOpen - 1; n >= Math.max(1, lowestOpen - 8); n--) {
+      for (let n = cursor; n >= Math.max(1, cursor - back + 1); n--) {
         probes.push(n);
       }
       const closedParents = await Promise.all(
         probes.map((n) => fetchOptionalDraw(parent.slug, n))
       );
       for (const pd of closedParents) {
-        if (!pd || !isRecentClosedDraw(pd)) continue;
+        if (!pd) continue;
+        const state = String(pd.drawState || "");
+        if (
+          (state === "Closed" || state === "Finalized") &&
+          !isRecentClosedDraw(pd)
+        ) {
+          continue;
+        }
         await absorbRelated(pd);
       }
     }
@@ -489,16 +549,17 @@ async function fetchRelatedTopptipsetDraws(): Promise<RawDraw[]> {
 
 /**
  * Topptipset list kräver accesskey.
- * Hämtar: (1) dagliga topptipset-omgångar + (2) Stryk/Europa-relaterade.
- * `compact`: snabbare (färre sonder + hoppa Stryk/Extra) – för Mallar.
+ * Hämtar: (1) dagliga topptipset-omgångar + (2) Stryk/Europa-relaterade
+ * (Topptipset Stryk / Topptipset Extra – t.ex. Arsenal-kupongen under Mina spel).
+ * `compact`: färre sonder – för Mallar, men inkluderar fortfarande Stryk/Extra.
  */
 export async function fetchTopptipsetDraws(
   opts?: { compact?: boolean }
 ): Promise<RawDraw[]> {
-  const daily = await fetchDailyTopptipsetDraws({ compact: opts?.compact });
-  const related = opts?.compact
-    ? []
-    : await fetchRelatedTopptipsetDraws();
+  const [daily, related] = await Promise.all([
+    fetchDailyTopptipsetDraws({ compact: opts?.compact }),
+    fetchRelatedTopptipsetDraws({ compact: opts?.compact }),
+  ]);
 
   const found: RawDraw[] = [];
   const seen = new Set<string>();
