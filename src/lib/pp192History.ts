@@ -187,12 +187,20 @@ export async function rememberDaily192(
 ): Promise<HistoryPick[]> {
   await ensureLoaded();
   const s = store();
-  // Bara omgångar som stängt / spelas nu – inte framtida öppna tipp
+  // Bara omgångar som stängt / spelas nu / hade avspark senaste 24 h
+  const now = Date.now();
   const started = draws.filter((d) => {
     const state = String(d.drawState || "");
-    if (state === "Closed" || state === "Finalized") return true;
     const close = Date.parse(d.closeTime);
-    return Number.isFinite(close) && close <= Date.now();
+    let latestActivity = Number.isFinite(close) ? close : 0;
+    for (const m of d.matches || []) {
+      const kick = Date.parse(m.matchStart || "");
+      if (Number.isFinite(kick) && kick > latestActivity) latestActivity = kick;
+    }
+    if (state === "Closed" || state === "Finalized") {
+      return latestActivity > 0 && now - latestActivity <= PENDING_RETENTION_MS;
+    }
+    return Number.isFinite(close) && close <= now;
   });
   const incoming = started
     .flatMap((d) => daily192PicksFromDraw(d, tippedAt))

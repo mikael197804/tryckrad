@@ -22,20 +22,28 @@ function parseRowPrice(value: string): number {
 const RESULT_KEEP_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Visa omgångar som fortfarande går att tippa, eller nyligen stängda
- * ("Spelas nu" / resultat 8 h) – t.ex. Powerplay Örebro–Frölunda.
+ * Visa omgångar som fortfarande går att tippa, eller med matcher
+ * senaste 24 h ("Spelas nu" / resultat inkl. igår).
  */
 function shouldIncludeDraw(
-  closeTime: string,
-  drawState?: string,
+  draw: {
+    regCloseTime: string;
+    drawState?: string;
+    drawEvents?: Array<{ match?: { matchStart?: string } }>;
+  },
   graceMs = 2 * 60 * 1000
 ): boolean {
-  const close = new Date(closeTime).getTime();
+  const close = new Date(draw.regCloseTime).getTime();
   if (!Number.isFinite(close)) return false;
   const now = Date.now();
-  const state = String(drawState || "");
+  const state = String(draw.drawState || "");
+  let activity = close;
+  for (const ev of draw.drawEvents || []) {
+    const kick = Date.parse(ev?.match?.matchStart || "");
+    if (Number.isFinite(kick) && kick > activity) activity = kick;
+  }
   if (state === "Closed" || state === "Finalized") {
-    return now - close <= RESULT_KEEP_MS;
+    return now - activity <= RESULT_KEEP_MS;
   }
   // Open / okänd status
   return close + graceMs >= now;
@@ -51,7 +59,7 @@ export async function buildAllDrawBundles(
 ): Promise<DrawBundle[]> {
   const [draws, learning] = await Promise.all([
     fetchDrawsForProduct(product).then((d) =>
-      d.filter((x) => shouldIncludeDraw(x.regCloseTime, x.drawState))
+      d.filter((x) => shouldIncludeDraw(x))
     ),
     loadLearningMemory(product),
   ]);

@@ -55,9 +55,17 @@ function store(): GlobalStore {
 
 function prune(tips: OddsetTrackedTip[], now = Date.now()): OddsetTrackedTip[] {
   return tips.filter((t) => {
+    const kick = Date.parse(t.kickoff);
+    // Avspark senaste 24 h → behåll alltid (gårdagens matcher i Resultat)
+    if (
+      Number.isFinite(kick) &&
+      kick <= now &&
+      now - kick <= PENDING_RETENTION_MS
+    ) {
+      return true;
+    }
     if (t.outcome === "won" || t.outcome === "lost") {
       const settled = t.settledAt ? Date.parse(t.settledAt) : NaN;
-      const kick = Date.parse(t.kickoff);
       const at = Number.isFinite(settled)
         ? settled
         : Number.isFinite(kick)
@@ -66,7 +74,6 @@ function prune(tips: OddsetTrackedTip[], now = Date.now()): OddsetTrackedTip[] {
       return Number.isFinite(at) && now - at <= SETTLED_RETENTION_MS;
     }
     const tipped = Date.parse(t.tippedAt);
-    const kick = Date.parse(t.kickoff);
     const at =
       Number.isFinite(kick) && Number.isFinite(tipped)
         ? Math.max(kick, tipped)

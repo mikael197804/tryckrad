@@ -171,9 +171,28 @@ export function isWithinHistoryRetention(
   now = Date.now()
 ): boolean {
   if (isFutureHistoryPick(p, now)) return false;
+  // Matcher med avspark senaste 24 h ska alltid synas i Resultat (inkl. igår)
+  const kick = p.kickoff ? Date.parse(p.kickoff) : NaN;
+  if (
+    Number.isFinite(kick) &&
+    kick <= now &&
+    now - kick <= TIP_HISTORY_PENDING_RETENTION_MS
+  ) {
+    return true;
+  }
   const at = historyRetentionAnchorMs(p);
   if (!Number.isFinite(at)) return false;
   return now - at <= historyRetentionWindowMs(p);
+}
+
+/** true om avspark/stängning ligger inom senaste 24 h (bakåt). */
+export function isWithinLast24Hours(
+  iso: string | null | undefined,
+  now = Date.now()
+): boolean {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return false;
+  return at <= now && now - at <= TIP_HISTORY_PENDING_RETENTION_MS;
 }
 
 /** true om matchen/tippet fortfarande ligger i framtiden. */

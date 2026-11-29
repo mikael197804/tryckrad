@@ -111,9 +111,17 @@ const RESULT_STATS_LS_KEY = "mikaels-result-stats-v1";
 const ODDSET_LEARN_RETENTION_MS = 21 * 24 * 60 * 60 * 1000;
 
 function oddsetTipWithinRetention(t: OddsetTrackedTip, now = Date.now()): boolean {
+  const kick = Date.parse(t.kickoff);
+  // Avspark senaste 24 h (inkl. igår) → alltid behåll i Resultat
+  if (
+    Number.isFinite(kick) &&
+    kick <= now &&
+    now - kick <= TIP_HISTORY_PENDING_RETENTION_MS
+  ) {
+    return true;
+  }
   if (t.outcome === "won" || t.outcome === "lost") {
     const settled = t.settledAt ? Date.parse(t.settledAt) : NaN;
-    const kick = Date.parse(t.kickoff);
     const at = Number.isFinite(settled)
       ? settled
       : Number.isFinite(kick)
@@ -122,7 +130,6 @@ function oddsetTipWithinRetention(t: OddsetTrackedTip, now = Date.now()): boolea
     return Number.isFinite(at) && now - at <= TIP_HISTORY_SETTLED_RETENTION_MS;
   }
   const tipped = Date.parse(t.tippedAt);
-  const kick = Date.parse(t.kickoff);
   const at =
     Number.isFinite(kick) && Number.isFinite(tipped)
       ? Math.max(kick, tipped)
@@ -3880,9 +3887,10 @@ function HistoryView({
 
         {!library && (
           <p className="panel-lead">
-            Välj bibliotek per spelform. Pågående tips ~{TIP_HISTORY_PENDING_HOURS}{" "}
-            h · avgjorda sparas {TIP_HISTORY_SETTLED_DAYS} dagar. Kumulativ
-            statistik räknas separat och försvinner inte. Inga framtida matcher.
+            Välj bibliotek per spelform. Resultat visar matcher{" "}
+            <strong>{TIP_HISTORY_PENDING_HOURS} h bakåt</strong> (inkl. igår).
+            Avgjorda tips sparas {TIP_HISTORY_SETTLED_DAYS} dagar. Kumulativ
+            statistik försvinner inte. Inga framtida matcher.
           </p>
         )}
 

@@ -978,7 +978,7 @@ export async function buildTipHistory(
   picks = await settleDrawPicks(settledOddset);
   picks = prune(picks).map(correctOneXTwoStatus);
 
-  // Skriv tillbaka settlade 192 kr till servern så resultat syns 8 h
+  // Skriv tillbaka settlade 192 kr till servern så resultat syns 24 h
   try {
     const { rememberDaily192Settled } = await import("./pp192History");
     await rememberDaily192Settled(

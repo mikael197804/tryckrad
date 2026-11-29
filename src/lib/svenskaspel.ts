@@ -263,13 +263,27 @@ async function fetchJson(url: string): Promise<unknown> {
 
 const HISTORY_KEEP_MS = 24 * 60 * 60 * 1000;
 
-/** Stängda/finaliserade omgångar som fortfarande ska synas (Spelas nu + resultat). */
+/**
+ * Senaste relevanta tidpunkten för en omgång: sista avspark eller stängning.
+ * Så gårdagens matcher syns i Resultat även om kupongen stängde tidigare.
+ */
+export function drawActivityMs(d: RawDraw): number {
+  const close = Date.parse(d.regCloseTime);
+  let latest = Number.isFinite(close) ? close : 0;
+  for (const ev of d.drawEvents || []) {
+    const kick = Date.parse(ev?.match?.matchStart || "");
+    if (Number.isFinite(kick) && kick > latest) latest = kick;
+  }
+  return latest;
+}
+
+/** Stängda/finaliserade omgångar som fortfarande ska synas (Spelas nu + resultat 24 h bak). */
 function isRecentClosedDraw(d: RawDraw, now = Date.now()): boolean {
   const state = String(d.drawState || "");
   if (state !== "Closed" && state !== "Finalized") return false;
-  const close = Date.parse(d.regCloseTime);
-  if (!Number.isFinite(close)) return false;
-  return now - close <= HISTORY_KEEP_MS;
+  const activity = drawActivityMs(d);
+  if (!activity) return false;
+  return now - activity <= HISTORY_KEEP_MS;
 }
 
 export async function fetchPowerplayDraws(): Promise<RawDraw[]> {
@@ -288,7 +302,8 @@ export async function fetchPowerplayDraws(): Promise<RawDraw[]> {
   const recentClosed: RawDraw[] = [];
   if (probeFrom != null && probeFrom > 1) {
     const probes: number[] = [];
-    for (let n = probeFrom - 1; n >= Math.max(1, probeFrom - 10); n--) {
+    // Sondera tillräckligt bakåt så gårdagens omgångar (24 h) hittas
+    for (let n = probeFrom - 1; n >= Math.max(1, probeFrom - 16); n--) {
       probes.push(n);
     }
     const fetched = await Promise.all(
@@ -445,7 +460,7 @@ async function fetchRelatedTopptipsetDraws(): Promise<RawDraw[]> {
     const lowestOpen = openNums.length ? Math.min(...openNums) : null;
     if (lowestOpen != null && lowestOpen > 1) {
       const probes: number[] = [];
-      for (let n = lowestOpen - 1; n >= Math.max(1, lowestOpen - 4); n--) {
+      for (let n = lowestOpen - 1; n >= Math.max(1, lowestOpen - 8); n--) {
         probes.push(n);
       }
       const closedParents = await Promise.all(
@@ -505,7 +520,7 @@ async function fetchListWithRecentClosed(slug: string): Promise<RawDraw[]> {
   const recentClosed: RawDraw[] = [];
   if (lowestOpen != null && lowestOpen > 1) {
     const probes: number[] = [];
-    for (let n = lowestOpen - 1; n >= Math.max(1, lowestOpen - 6); n--) {
+    for (let n = lowestOpen - 1; n >= Math.max(1, lowestOpen - 12); n--) {
       probes.push(n);
     }
     const fetched = await Promise.all(
