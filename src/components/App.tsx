@@ -89,28 +89,82 @@ function isStrykFamily(p: string): boolean {
   return p === "stryktipset" || p === "europatipset";
 }
 
-/** Produkter med egen klickbar tipprad (Min rad · gardera). */
-function supportsMyRow(p: string): boolean {
+/**
+ * Rättningsmallar finns bara under fliken Mallar (inte per spelknapp).
+ * Gäller spel där minst 8 rätt krävs.
+ */
+function supportsCorrectionTemplate(p: string): boolean {
   return (
     p === "powerplay" ||
     p === "topptipset" ||
     p === "stryktipset" ||
     p === "europatipset" ||
-    p === "hockey9"
+    p === "hockey9" ||
+    p === "mallar"
   );
 }
 
-/**
- * Rättningsmall: spel där minst 8 rätt krävs för vinst
- * (Topp/PP = 8/8, Hockey 9 = 8/9, Stryk/Europa ≈ 10/13).
- */
-function supportsCorrectionTemplate(p: string): boolean {
-  return supportsMyRow(p);
+function defaultSystemIndex(_p: string): number {
+  // Analyssystem först – rättningsmall öppnas bara via Mallar
+  return 0;
 }
 
-function defaultSystemIndex(p: string): number {
-  // Hockey 9 har egen flik; övriga öppnar Min rad direkt
-  return supportsMyRow(p) && p !== "hockey9" ? -1 : 0;
+type MallarDrawProduct = "powerplay" | "topptipset" | "stryktipset" | "europatipset";
+
+/** Pågående omgång: minst en match har startat, inte alla klara. */
+function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
+  const matches = draw.matches || [];
+  if (!matches.length) return false;
+  let started = 0;
+  let finished = 0;
+  for (const m of matches) {
+    if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
+      started += 1;
+      finished += 1;
+      continue;
+    }
+    if (m.facit?.status === "live") {
+      started += 1;
+      continue;
+    }
+    const start = Date.parse(m.matchStart);
+    if (Number.isFinite(start) && start <= now) started += 1;
+  }
+  if (started === 0) return false;
+  if (finished >= matches.length) return false;
+  return true;
+}
+
+function isHockeyTipOngoingForMall(
+  tip: OddsetDayTip,
+  now = Date.now()
+): boolean {
+  const picks = tip.selectedHockey1x2 || [];
+  if (picks.length < 8) return false;
+  const trackedById = new Map<number, OddsetTrackedTip>();
+  for (const t of tip.tracked || []) {
+    if (t.market === "1x2" || t.sport === "hockey") {
+      trackedById.set(t.eventId, t);
+    }
+  }
+  let started = 0;
+  let finished = 0;
+  for (const c of picks) {
+    const tr = trackedById.get(c.eventId);
+    const eff = effectiveOddsetOutcome(tr, c.kickoff);
+    if (eff === "won" || eff === "lost") {
+      started += 1;
+      finished += 1;
+      continue;
+    }
+    if (eff === "live") {
+      started += 1;
+      continue;
+    }
+    const kick = Date.parse(c.kickoff);
+    if (Number.isFinite(kick) && kick <= now) started += 1;
+  }
+  return started > 0 && finished < picks.length;
 }
 
 const ODDSET_LS_KEY = "mikaels-oddset-tips-8h";
@@ -1367,43 +1421,15 @@ const DRAW_PRODUCTS: Array<
   "maltipset",
 ];
 
-/** Rättningsmallar (minst 8 rätt) – egen kolumn efter Tvilling. */
-const CORRECTION_TEMPLATE_ENTRIES: Array<{
-  id: Exclude<ProductKind, "mallar" | "oddset" | "v75" | "v64" | "tvilling" | "maltipset">;
+const MALLAR_DRAW_PRODUCTS: Array<{
+  id: MallarDrawProduct;
   label: string;
   need: string;
-  blurb: string;
 }> = [
-  {
-    id: "topptipset",
-    label: "Topptipset",
-    need: "8/8 rätt",
-    blurb: "Lås tipprad, simulera kvarvarande, utdelning via omsättning × 70 %.",
-  },
-  {
-    id: "powerplay",
-    label: "Powerplay",
-    need: "8/8 rätt",
-    blurb: "Samma mall som Topp – lås, facit på öppna matcher, manuell utdelning.",
-  },
-  {
-    id: "hockey9",
-    label: "Hockey 9",
-    need: "8/9 rätt",
-    blurb: "Niorad med lås, simulerat utfall och oddsprodukt (100 kr).",
-  },
-  {
-    id: "stryktipset",
-    label: "Stryktipset",
-    need: "≈10/13 rätt",
-    blurb: "Rättningsmall mot din tipprad – klara matcher låsta.",
-  },
-  {
-    id: "europatipset",
-    label: "Europatipset",
-    need: "≈10/13 rätt",
-    blurb: "Samma rättningsmall som Stryk för Europa-omgången.",
-  },
+  { id: "topptipset", label: "Topptipset", need: "8/8" },
+  { id: "powerplay", label: "Powerplay", need: "8/8" },
+  { id: "stryktipset", label: "Stryktipset", need: "≈10/13" },
+  { id: "europatipset", label: "Europatipset", need: "≈10/13" },
 ];
 
 const HISTORY_PRODUCT_COLUMNS: Array<{
@@ -1449,36 +1475,248 @@ function productLabel(p: ProductKind): string {
   }
 }
 
-function MallarHubView({
-  onOpen,
-}: {
-  onOpen: (product: (typeof CORRECTION_TEMPLATE_ENTRIES)[number]["id"]) => void;
-}) {
+type MallarOngoingItem =
+  | {
+      kind: "draw";
+      key: string;
+      product: MallarDrawProduct;
+      label: string;
+      need: string;
+      draw: DrawBundle;
+      started: number;
+      finished: number;
+      total: number;
+    }
+  | {
+      kind: "hockey9";
+      key: string;
+      label: string;
+      need: string;
+      tip: OddsetDayTip;
+      started: number;
+      finished: number;
+      total: number;
+    };
+
+function countDrawProgress(draw: DrawBundle, now = Date.now()) {
+  let started = 0;
+  let finished = 0;
+  for (const m of draw.matches || []) {
+    if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
+      started += 1;
+      finished += 1;
+    } else if (m.facit?.status === "live") {
+      started += 1;
+    } else {
+      const start = Date.parse(m.matchStart);
+      if (Number.isFinite(start) && start <= now) started += 1;
+    }
+  }
+  return { started, finished, total: draw.matches?.length || 0 };
+}
+
+function countHockeyProgress(tip: OddsetDayTip, now = Date.now()) {
+  const picks = tip.selectedHockey1x2 || [];
+  const trackedById = new Map<number, OddsetTrackedTip>();
+  for (const t of tip.tracked || []) {
+    if (t.market === "1x2" || t.sport === "hockey") {
+      trackedById.set(t.eventId, t);
+    }
+  }
+  let started = 0;
+  let finished = 0;
+  for (const c of picks) {
+    const tr = trackedById.get(c.eventId);
+    const eff = effectiveOddsetOutcome(tr, c.kickoff);
+    if (eff === "won" || eff === "lost") {
+      started += 1;
+      finished += 1;
+    } else if (eff === "live") {
+      started += 1;
+    } else {
+      const kick = Date.parse(c.kickoff);
+      if (Number.isFinite(kick) && kick <= now) started += 1;
+    }
+  }
+  return { started, finished, total: picks.length };
+}
+
+function MallarHubView() {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<MallarOngoingItem[]>([]);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const drawFetches = MALLAR_DRAW_PRODUCTS.map(async (meta) => {
+          const res = await fetch(`/api/draws?product=${meta.id}`, {
+            cache: "no-store",
+          });
+          const json = (await res.json()) as ApiResponse;
+          if (!res.ok) throw new Error(json.error || `Kunde inte hämta ${meta.label}`);
+          return { meta, draws: json.draws || [] };
+        });
+        const oddsetRes = fetch("/api/oddset", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clientTips: loadOddsetLocalTips(),
+            clientLessons: loadOddsetLocalLessons(),
+          }),
+        }).then(async (res) => {
+          const json = (await res.json()) as OddsetDayTip & { error?: string };
+          if (!res.ok) throw new Error(json.error || "Kunde inte hämta Hockey 9");
+          return json;
+        });
+
+        const [drawBundles, oddsetTip] = await Promise.all([
+          Promise.all(drawFetches),
+          oddsetRes.catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const now = Date.now();
+        const next: MallarOngoingItem[] = [];
+        for (const { meta, draws } of drawBundles) {
+          for (const draw of draws) {
+            if (!isDrawOngoingForMall(draw, now)) continue;
+            const prog = countDrawProgress(draw, now);
+            next.push({
+              kind: "draw",
+              key: `${meta.id}:${draw.drawNumber}`,
+              product: meta.id,
+              label: `${meta.label} · #${draw.drawNumber}`,
+              need: meta.need,
+              draw,
+              ...prog,
+            });
+          }
+        }
+        if (oddsetTip && isHockeyTipOngoingForMall(oddsetTip, now)) {
+          const prog = countHockeyProgress(oddsetTip, now);
+          next.push({
+            kind: "hockey9",
+            key: `hockey9:${oddsetTip.playDate || "today"}`,
+            label: `Hockey 9 · ${oddsetTip.playDateLabel || oddsetTip.playDate}`,
+            need: "8/9",
+            tip: oddsetTip,
+            ...prog,
+          });
+        }
+        next.sort((a, b) => b.started - a.started || a.label.localeCompare(b.label, "sv"));
+        setItems(next);
+        setActiveKey((prev) =>
+          prev && next.some((x) => x.key === prev) ? prev : null
+        );
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : "Kunde inte ladda mallar");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadToken]);
+
+  const active = items.find((x) => x.key === activeKey) || null;
+
   return (
     <div className="rise">
       <section className="panel">
-        <h2>Rättningsmallar</h2>
-        <p className="panel-lead">
-          Alla mallar för spel där minst åtta rätt krävs. Öppna en kolumn,
-          fyll tippet, lås raden och sätt utfall bara på kvarvarande matcher.
-        </p>
-        <div className="mallar-hub-grid" role="list">
-          {CORRECTION_TEMPLATE_ENTRIES.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="listitem"
-              className="mallar-hub-card"
-              onClick={() => onOpen(entry.id)}
-            >
-              <span className="mallar-hub-name">{entry.label}</span>
-              <span className="mallar-hub-need">{entry.need}</span>
-              <span className="mallar-hub-blurb">{entry.blurb}</span>
-              <span className="mallar-hub-open">Öppna rättningsmall →</span>
-            </button>
-          ))}
+        <div className="mallar-hub-head">
+          <div>
+            <h2>Rättningsmallar</h2>
+            <p className="panel-lead" style={{ margin: 0 }}>
+              Bara pågående spel (minst en match har startat). Omgångar som
+              startar senare visas inte här. Rättningsmallarna ligger bara under
+              Mallar – inte under respektive spelknapp.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="system-btn"
+            onClick={() => setReloadToken((n) => n + 1)}
+            disabled={loading}
+          >
+            Uppdatera
+          </button>
         </div>
+
+        {loading && <p className="panel-lead">Hämtar pågående omgångar…</p>}
+        {error && <div className="status-banner error">{error}</div>}
+
+        {!loading && !error && items.length === 0 && (
+          <p className="panel-lead">
+            Inga pågående omgångar just nu. När en kupong har startat (men inte
+            är helt klar) dyker den upp här.
+          </p>
+        )}
+
+        {!loading && items.length > 0 && !active && (
+          <div className="mallar-hub-grid" role="list">
+            {items.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                role="listitem"
+                className="mallar-hub-card"
+                onClick={() => setActiveKey(item.key)}
+              >
+                <span className="mallar-hub-name">{item.label}</span>
+                <span className="mallar-hub-need">
+                  Behöver {item.need} · {item.finished}/{item.total} klara ·{" "}
+                  {item.started} startade
+                </span>
+                <span className="mallar-hub-blurb">
+                  Pågående rättning – lås tipprad och sätt utfall på kvarvarande
+                  matcher.
+                </span>
+                <span className="mallar-hub-open">Öppna rättningsmall →</span>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
+
+      {active && (
+        <section className="panel panel-systems">
+          <div className="mallar-hub-head">
+            <div>
+              <h2>{active.label}</h2>
+              <p className="panel-lead" style={{ margin: 0 }}>
+                Rättningsmall · {active.finished} klara ·{" "}
+                {active.total - active.finished} kvar
+              </p>
+            </div>
+            <button
+              type="button"
+              className="system-btn"
+              onClick={() => setActiveKey(null)}
+            >
+              ← Alla pågående
+            </button>
+          </div>
+          {active.kind === "draw" ? (
+            <MyCouponView
+              draw={active.draw}
+              product={active.product}
+              seedSystem={active.draw.systems[0] ?? null}
+            />
+          ) : (
+            <Hockey9MyCouponView tip={active.tip} />
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -5044,7 +5282,6 @@ function HistoryView({
 function Hockey9View({ tip }: { tip: OddsetDayTip }) {
   const picksHockey1x2 = tip.selectedHockey1x2 || [];
   const picksHockey = tip.picksHockey1x2 ?? 9;
-  const [hockeyTab, setHockeyTab] = useState<"my" | "tips">("my");
   const tracked = (tip.tracked || []).filter(
     (t) => t.sport === "hockey" || (t.market === "1x2" && /hockey/i.test(t.league || ""))
   );
@@ -5085,9 +5322,8 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
             Oddset Ö1,5/fotboll).
           </li>
           <li>
-            Välj <strong>Min rad · rättningsmall</strong> för att tippa, låsa
-            raden, simulera kvarvarande matcher och se utdelning (behöver 8/9
-            rätt · 100 kr × oddsprodukt).
+            Rättningsmall för pågående Hockey 9 finns under fliken{" "}
+            <strong>Mallar</strong> (behöver 8/9 rätt).
             {tip.hockey9EstimatedPayoutKr != null
               ? ` Analysradens högsta ~${Math.round(tip.hockey9EstimatedPayoutKr).toLocaleString("sv-SE")} kr${
                   tip.hockey9PayoutMeetsMin ? " ✓" : ""
@@ -5103,36 +5339,12 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
 
       <section className="panel panel-systems">
         <h2>
-          {hockeyTab === "my"
-            ? "Min rad · rättningsmall"
-            : `Spela dessa · Hockey 9 (${picksHockey1x2.length}/${picksHockey})`}
+          Spela dessa · Hockey 9 ({picksHockey1x2.length}/{picksHockey})
         </h2>
         <p className="panel-lead">
-          {hockeyTab === "my"
-            ? "Rättningsmall: fyll tippet, lås raden, sätt utfall på kvarvarande matcher och justera utdelning. Behöver 8 av 9 rätt."
-            : "Tipprad med samma kort som Powerplay (målblock, oddsryck, tabell/vila)."}
+          Tipprad med samma kort som Powerplay (målblock, oddsryck, tabell/vila).
         </p>
-        <div className="system-switch">
-          <button
-            type="button"
-            className={`system-btn ${hockeyTab === "my" ? "active" : ""}`}
-            onClick={() => setHockeyTab("my")}
-          >
-            Min rad · rättningsmall
-          </button>
-          <button
-            type="button"
-            className={`system-btn ${hockeyTab === "tips" ? "active" : ""}`}
-            onClick={() => setHockeyTab("tips")}
-          >
-            Analysrad ({picksHockey1x2.length})
-          </button>
-        </div>
 
-        {hockeyTab === "my" ? (
-          <Hockey9MyCouponView tip={tip} />
-        ) : (
-          <>
         {picksHockey1x2.length > 0 && (
           <div className="tip-strip" aria-label="Hockey 9 tipprad">
             <strong>Tipprad · Hockey 9</strong>
@@ -5225,8 +5437,6 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
               />
             ))}
           </div>
-        )}
-          </>
         )}
       </section>
 
@@ -6819,8 +7029,7 @@ export default function App() {
       loadProduct({ fresh: true, silent: true, resetSelection: false }).then(
         () => {
           if (cancelled) return;
-          // Behåll Min rad om användaren är där; annars bästa analyssystem
-          setSelectedSystem((cur) => (cur === -1 ? -1 : 0));
+          setSelectedSystem(0);
         }
       );
 
@@ -7117,14 +7326,7 @@ export default function App() {
       )}
       {error && <div className="status-banner error">{error}</div>}
 
-      {product === "mallar" && (
-        <MallarHubView
-          onOpen={(p) => {
-            switchProduct(p);
-            setSelectedSystem(defaultSystemIndex(p));
-          }}
-        />
-      )}
+      {product === "mallar" && <MallarHubView />}
 
       {!contentPending && !error && product === "oddset" && oddset && (
         <OddsetView tip={oddset} />
@@ -7433,24 +7635,12 @@ export default function App() {
                     {product === "powerplay" || product === "topptipset"
                       ? "2 000"
                       : "3 000"}{" "}
-                    kr. Välj <strong>Min rad · rättningsmall</strong> för att
-                    tippa, låsa raden, simulera kvarvarande matcher och se
-                    utdelning. Kostnad = antal kombinationer ×{" "}
+                    kr. Rättningsmall för pågående omgångar finns under{" "}
+                    <strong>Mallar</strong>. Kostnad = antal kombinationer ×{" "}
                     {String(draw.rowPrice).replace(".", ",")} kr
                     {product === "maltipset" ? " (M8–M12 · R14)" : ""}.
                   </p>
                   <div className="system-switch">
-                    {supportsMyRow(product) && (
-                      <button
-                        type="button"
-                        className={`system-btn ${selectedSystem === -1 ? "active" : ""}`}
-                        onClick={() => setSelectedSystem(-1)}
-                      >
-                        {supportsCorrectionTemplate(product)
-                          ? "Min rad · rättningsmall"
-                          : "Min rad · gardera"}
-                      </button>
-                    )}
                     {draw.systems.map((s, i) => (
                       <button
                         key={s.name}
@@ -7477,13 +7667,7 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-                  {selectedSystem === -1 && supportsMyRow(product) ? (
-                    <MyCouponView
-                      draw={draw}
-                      product={product}
-                      seedSystem={draw.systems[0] ?? null}
-                    />
-                  ) : draw.systems[selectedSystem] ? (
+                  {draw.systems[selectedSystem] ? (
                     <CouponView
                       system={draw.systems[selectedSystem]}
                       product={product}
