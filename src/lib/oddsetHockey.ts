@@ -34,6 +34,12 @@ import {
   analyzeValueOdds,
   applyValueOddsToScores,
 } from "./valueOdds";
+import {
+  profileOddsBands,
+  resolveHockeyProfile,
+  shortFavouritePenalty,
+  type LeagueProfile,
+} from "./leagueProfiles";
 
 export type HockeyKambiEvent = {
   id: number;
@@ -214,57 +220,82 @@ function scoreHockeyOutcomes(args: {
   awayTable: TableContext;
   homeRest: RestSignal;
   awayRest: RestSignal;
+  profile: LeagueProfile;
 }) {
-  const { odds, homeFatigue, awayFatigue, homeTable, awayTable, homeRest, awayRest } =
-    args;
+  const {
+    odds,
+    homeFatigue,
+    awayFatigue,
+    homeTable,
+    awayTable,
+    homeRest,
+    awayRest,
+    profile,
+  } = args;
   const dist = distFromOdds(odds);
   const p1 = impliedProb(odds.one) || dist.one / 100;
   const pX = impliedProb(odds.x) || dist.x / 100;
   const p2 = impliedProb(odds.two) || dist.two / 100;
 
   // Oddset saknar folkstreck – lutning mer mot odds än Powerplay (55/45).
+  // Nation: SHL lyfter X mer; NHL mer favorit/paritet.
+  const drawPrior = Math.min(0.32, Math.max(0.14, profile.drawRate));
   let score1 = p1 * 0.7 + (dist.one / 100) * 0.3;
-  let scoreX = pX * 0.7 + (dist.x / 100) * 0.3;
+  let scoreX = pX * 0.55 + (dist.x / 100) * 0.25 + drawPrior * 0.2;
   let score2 = p2 * 0.7 + (dist.two / 100) * 0.3;
 
+  const fatW = profile.fatigueWeight;
   const homePenalty =
-    homeFatigue.level === "high" ? 0.08 : homeFatigue.level === "medium" ? 0.04 : 0;
+    (homeFatigue.level === "high" ? 0.08 : homeFatigue.level === "medium" ? 0.04 : 0) *
+    fatW;
   const awayPenalty =
-    awayFatigue.level === "high" ? 0.08 : awayFatigue.level === "medium" ? 0.04 : 0;
+    (awayFatigue.level === "high" ? 0.08 : awayFatigue.level === "medium" ? 0.04 : 0) *
+    fatW;
 
   score1 = Math.max(0.01, score1 - homePenalty + awayPenalty * 0.6);
   score2 = Math.max(0.01, score2 - awayPenalty + homePenalty * 0.6);
   scoreX = Math.max(0.01, scoreX + (homePenalty + awayPenalty) * 0.25);
 
+  // NHL: tabellrank över konferenser är svagare signal → lägre boost
   const rankGap = homeTable.rankGapToOpponent;
-  if (rankGap != null && rankGap <= 2) scoreX += 0.05;
-  else if (rankGap != null && rankGap <= 4) scoreX += 0.025;
+  if (rankGap != null && rankGap <= 2) scoreX += profile.closeRankXBoost;
+  else if (rankGap != null && rankGap <= 4) scoreX += profile.closeRankXBoost * 0.5;
 
+  const cx = profile.comfortXBoost;
   if (homeTable.comfort === "comfortable" && awayTable.comfort !== "fighting") {
-    scoreX += 0.04;
-    score1 -= 0.025;
+    scoreX += cx;
+    score1 -= cx * 0.6;
   }
   if (awayTable.comfort === "comfortable" && homeTable.comfort !== "fighting") {
-    scoreX += 0.04;
-    score2 -= 0.025;
+    scoreX += cx;
+    score2 -= cx * 0.6;
   }
   if (
     homeTable.comfort === "comfortable" &&
     awayTable.comfort === "comfortable"
   ) {
-    scoreX += 0.03;
+    scoreX += cx * 0.75;
   }
 
   const applyRest = (rest: RestSignal, isHome: boolean) => {
     if (rest.level === "none") return;
-    const bump = rest.level === "likely" ? 0.07 : 0.04;
-    const favCut = rest.level === "likely" ? 0.05 : 0.03;
+    const bump = (rest.level === "likely" ? 0.07 : 0.04) * fatW;
+    const favCut = (rest.level === "likely" ? 0.05 : 0.03) * fatW;
     scoreX += bump;
     if (isHome) score1 -= favCut;
     else score2 -= favCut;
   };
   applyRest(homeRest, true);
   applyRest(awayRest, false);
+
+  // Paritet: korta favoriter i NHL/HA straffas via odds
+  const favOdds = Math.min(odds.one || 99, odds.two || 99);
+  const shortCut = shortFavouritePenalty(favOdds, profile) / 100;
+  if (shortCut > 0) {
+    if ((odds.one || 99) <= (odds.two || 99)) score1 = Math.max(0.01, score1 - shortCut);
+    else score2 = Math.max(0.01, score2 - shortCut);
+    scoreX += shortCut * 0.4;
+  }
 
   const sum = Math.max(score1 + scoreX + score2, 0.01);
   return {
@@ -289,6 +320,7 @@ function pickHockey1x2(args: {
   awayTable: TableContext;
   homeRest: RestSignal;
   awayRest: RestSignal;
+  profile: LeagueProfile;
 }): {
   pick: Oddset1x2Pick;
   cover: Outcome[];
@@ -305,7 +337,9 @@ function pickHockey1x2(args: {
     awayTable,
     homeRest,
     awayRest,
+    profile,
   } = args;
+  const bands = profileOddsBands(profile);
   const ranked = (
     [
       { o: "1" as const, s: scores.score1 },
@@ -316,23 +350,32 @@ function pickHockey1x2(args: {
   const top = ranked[0];
   const second = ranked[1];
   const gap = top.s - second.s;
-  const reasons: string[] = [];
+  const reasons: string[] = [profile.note];
   let cover: Outcome[] = [top.o];
   let pick: Oddset1x2Pick = top.o;
   let confidence = Math.round(top.s * 100);
 
+  // Paritetsligor (NHL): kräva större marginal för enkel
+  const easyGap = 0.12 + profile.parity * 0.04;
+  const strongGap = 0.2 + profile.parity * 0.05;
+  const strongFloor = 0.66 - profile.parity * 0.04;
+
   // Striktare enkel (jakt på 9 rätt) – hellre halv än tunn favorit
-  if (gap < 0.12 || top.s < 0.55) {
+  if (gap < easyGap || top.s < 0.55) {
     cover = [top.o, second.o];
-    reasons.push("jämnt/svagt läge – halvgardering i Powerplay-stil");
+    reasons.push(
+      profile.family === "nhl"
+        ? "NHL-paritet – jämnt läge, halv framför tunn favorit"
+        : "jämnt/svagt läge – halv i Powerplay-stil"
+    );
     confidence = Math.round(top.s * 100 - 6);
-  } else if (gap < 0.2 && second.s > 0.18) {
+  } else if (gap < strongGap && second.s > 0.18) {
     cover = [top.o, second.o];
     reasons.push("osäker favorit – halv för säkerhet (9-rätt)");
     confidence = Math.round(top.s * 100 - 2);
-  } else if (top.s >= 0.66 && gap >= 0.22) {
+  } else if (top.s >= strongFloor && gap >= strongGap + 0.02) {
     reasons.push(
-      `stark enkel ${top.o} (${Math.round(top.s * 100)}%, marginal ${Math.round(gap * 100)}%)`
+      `stark enkel ${top.o} (${Math.round(top.s * 100)}%, marginal ${Math.round(gap * 100)}%) · ${profile.label}`
     );
     confidence = Math.min(90, Math.round(top.s * 100 + 8));
   } else {
@@ -341,14 +384,42 @@ function pickHockey1x2(args: {
     confidence = Math.round(top.s * 100);
   }
 
+  // Ligaband: om topptecken är favorit utanför ligans typiska odds → hellre X/halv
+  const topOdds =
+    top.o === "1" ? odds.one : top.o === "2" ? odds.two : odds.x;
+  if (
+    top.o !== "X" &&
+    topOdds != null &&
+    (topOdds < bands.favMin || topOdds > bands.favMax) &&
+    odds.x != null &&
+    odds.x >= bands.xMin &&
+    odds.x <= bands.xMax &&
+    scores.scoreX >= 0.22
+  ) {
+    reasons.push(
+      `${profile.label}: favoritodds utanför typiskt band – X mer relevant`
+    );
+    if (!cover.includes("X")) {
+      cover = ([...cover, "X"] as Outcome[]).slice(0, 2);
+    }
+  }
+
   if (homeFatigue.level === "high" || awayFatigue.level === "high") {
-    reasons.push("hög matchbelastning påverkar bedömningen");
+    reasons.push(
+      profile.family === "nhl"
+        ? "NHL-resa/belastning påverkar bedömningen"
+        : "hög matchbelastning påverkar bedömningen"
+    );
   }
   if (
     homeTable.comfort === "comfortable" ||
     awayTable.comfort === "comfortable"
   ) {
-    reasons.push("bra poängställning kan öka kryssrisken");
+    reasons.push(
+      profile.family === "shl"
+        ? "SHL-tabell: bra poängställning kan öka kryssrisken"
+        : "bra poängställning kan öka kryssrisken"
+    );
     if (!cover.includes("X") && scores.scoreX >= 0.2) cover = [...cover, "X"];
   }
   if (homeRest.level !== "none" || awayRest.level !== "none") {
@@ -554,9 +625,14 @@ async function analyzeOneHockeyEvent(
     ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
   const league = ev.group || "";
   const country = countryOf(ev);
+  const profile = resolveHockeyProfile(league, country);
   const home = teamInfo(homeName, "home");
   const away = teamInfo(awayName, "away");
   const table = tables.get(league) ?? null;
+  const tableOpts = {
+    comfortPointGap: profile.comfortPointGap,
+    leagueLabel: profile.label,
+  };
 
   let homeFatigue = fatigueFromSchedule(
     normalizeTeamKey(homeName),
@@ -584,18 +660,19 @@ async function analyzeOneHockeyEvent(
   }
 
   const homeTable = table
-    ? buildTableContext(home, away, table)
+    ? buildTableContext(home, away, table, tableOpts)
     : emptyTable();
   const awayTable = table
-    ? buildTableContext(away, home, table)
+    ? buildTableContext(away, home, table, tableOpts)
     : emptyTable();
 
   if (
     homeTable.comfort === "comfortable" ||
-    awayTable.comfort === "comfortable"
+    awayTable.comfort === "comfortable" ||
+    (homeTable.rankGapToOpponent != null && homeTable.rankGapToOpponent <= 2)
   ) {
     alerts.tableAlerts.push(
-      `${home.name} (${homeTable.note}) vs ${away.name} (${awayTable.note})`
+      `${profile.label}: ${home.name} (${homeTable.note}) vs ${away.name} (${awayTable.note})`
     );
   }
 
@@ -664,6 +741,7 @@ async function analyzeOneHockeyEvent(
     awayTable,
     homeRest,
     awayRest,
+    profile,
   });
 
   const valueRaw = analyzeValueOdds({
@@ -767,6 +845,7 @@ async function analyzeOneHockeyEvent(
     awayTable,
     homeRest,
     awayRest,
+    profile,
   });
 
   const pickOdds =
@@ -775,8 +854,9 @@ async function analyzeOneHockeyEvent(
       : picked.pick === "2"
         ? odds.two!
         : odds.x!;
-  // Håll tipset i favorit-/mellanläge – långodds sänker chans till 9 rätt
-  if (pickOdds < 1.28 || pickOdds > 4.4) return null;
+  const bands = profileOddsBands(profile);
+  // Ligans oddsband: NHL striktare på långodds, SHL tillåter lite mer X
+  if (pickOdds < 1.28 || pickOdds > bands.pickMax) return null;
 
   let reason = `${picked.reason}. ${goals.equalizer.headline}${
     goals.equalizer.points[0] ? ` · ${goals.equalizer.points[0]}` : ""
@@ -789,20 +869,29 @@ async function analyzeOneHockeyEvent(
 
   // Score: konfidens först (9 rätt), inte långodds
   let score = picked.confidence * 1.35 + goals.equalizer.score * 1.5;
+  score += profile.scoreBoost;
   const hr = hockeyLeagueRank(league, country);
-  score += Math.max(0, 8 - hr * 3);
+  score += Math.max(0, 6 - hr * 3);
   if (valueOdds.admin?.safeWinner) score += 14;
   if (valueOdds.admin?.confidence === "high") score += 10;
   if (valueOdds.admin?.confidence === "medium") score += 4;
   if (valueOdds.ryck?.toward === picked.pick) score += 7;
-  if (homeFatigue.level === "high" || awayFatigue.level === "high") score -= 5;
-  if (homeFatigue.level === "medium" || awayFatigue.level === "medium")
-    score -= 2;
+  if (homeFatigue.level === "high" || awayFatigue.level === "high") {
+    score -= 4 * profile.fatigueWeight;
+  }
+  if (homeFatigue.level === "medium" || awayFatigue.level === "medium") {
+    score -= 2 * profile.fatigueWeight;
+  }
   if (picked.cover.length === 1 && picked.confidence >= 70) score += 10;
   else if (picked.cover.length > 1) score -= 6;
-  // Korta favoriter (>1.45) lite bonus; udda långodds straff
-  if (pickOdds >= 1.45 && pickOdds <= 2.35) score += 5;
-  else if (pickOdds > 3.2) score -= 4;
+  // Favorit inom ligans typiska band
+  if (picked.pick !== "X") {
+    if (pickOdds >= bands.favMin && pickOdds <= bands.favMax) score += 6;
+    else if (pickOdds < bands.favMin) score -= 3 * profile.parity;
+    else if (pickOdds > bands.favMax) score -= 2;
+  } else if (pickOdds >= bands.xMin && pickOdds <= bands.xMax) {
+    score += 5;
+  }
 
   return {
     eventId: ev.id,

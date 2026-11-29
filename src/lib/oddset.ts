@@ -43,6 +43,14 @@ import {
   MIN_PAYOUT_KR,
 } from "./poolPayout";
 import { OPEN_TIP_LEAD_MS, preCloseMinutes } from "./refresh";
+import {
+  profileOddsBands,
+  resolveFootballProfile,
+  resolveHockeyProfile,
+  shortFavouritePenalty,
+} from "./leagueProfiles";
+import { buildTableContext, loadLeagueTables } from "./context";
+import type { TeamInfo } from "./types";
 
 export type { OddsetTrackedTip } from "./oddsetHistory";
 export type { OddsetLearningMemory, OddsetLesson } from "./oddsetLearning";
@@ -1218,6 +1226,21 @@ function buildCandidate(
   if (rivalry.level === "likely") score += 2;
   if (redCard.level === "high") score += 1;
 
+  // Nation: Serie A/Ligue 1 mer lågmål → strängare Ö1,5; Bundesliga/Eredivisie mer mål
+  const fbProfile = resolveFootballProfile(league, country);
+  score += fbProfile.scoreBoost * 0.35;
+  if (fbProfile.drawRate >= 0.28) {
+    // Högre kryssandel → Ö1,5 behöver mer stöd
+    if (markets.odds15 > 1.38) score -= 4;
+    else score += 2;
+    reasons.push(`${fbProfile.label}: högre kryssandel – Ö1,5 kräver öppnare odds`);
+  } else if (fbProfile.family === "germany" || fbProfile.family === "netherlands") {
+    score += 3;
+    reasons.push(`${fbProfile.label}: mer målrikt spel – Ö1,5 gynnas`);
+  } else if (fbProfile.family === "sweden_fb") {
+    reasons.push(fbProfile.note);
+  }
+
   // Preferera rimliga Över 1,5-odds (ca 1,22–1,40) – inte ultrakorta och inte mjuka
   score += Math.max(0, 14 - Math.abs(markets.odds15 - 1.3) * 12);
 
@@ -1267,18 +1290,27 @@ function buildCandidate(
 /**
  * Oddset 1X2 med samma analysram: utjämnarpress, rivalitet, rött kort,
  * mittfält-underdog / säker vinnare 2 @ ca 2,00.
- * Ishockey: regulation 1X2 (X efter 60 min), utan rött-kort-vikt.
+ * Nation/liga styr oddsband och tabelltänk (PL ≠ Allsvenskan, NHL ≠ SHL).
  */
 function build1x2Candidate(
   event: KambiEvent,
   markets: MatchMarkets,
-  sport: OddsetSport = "football"
+  sport: OddsetSport = "football",
+  tableCtx?: {
+    homeTable?: TableContext | null;
+    awayTable?: TableContext | null;
+  }
 ): OddsetCandidate | null {
   const home = event.homeName || event.name.split(" - ")[0] || event.name;
   const away =
     event.awayName || event.name.split(" - ").slice(1).join(" - ") || "";
   const league = event.group || "";
   const country = countryOf(event);
+  const profile =
+    sport === "hockey"
+      ? resolveHockeyProfile(league, country)
+      : resolveFootballProfile(league, country);
+  const bands = profileOddsBands(profile);
 
   const o1 = markets.homeOdds;
   const oX = markets.drawOdds;
@@ -1318,6 +1350,8 @@ function build1x2Candidate(
   const dog: Oddset1x2Pick = favIsHome ? "2" : "1";
   const favOdds = favIsHome ? o1 : o2;
   const dogOdds = favIsHome ? o2 : o1;
+  const homeTable = tableCtx?.homeTable ?? null;
+  const awayTable = tableCtx?.awayTable ?? null;
 
   let pick: Oddset1x2Pick | null = null;
   let confidence = 0;
@@ -1325,43 +1359,47 @@ function build1x2Candidate(
   let kind = "";
 
   // 1) Säker vinnare: utgång 2 @ ca 2,00 (samma regel som övriga tips)
-  if (isSafeWinnerTwoOdds(o2) && equalizer.level !== "weak") {
+  // Högparitetsligor (Allsvenskan/MLS): kräva starkare equalizer
+  if (
+    isSafeWinnerTwoOdds(o2) &&
+    equalizer.level !== "weak" &&
+    (profile.parity < 0.75 || equalizer.level === "strong")
+  ) {
     pick = "2";
     confidence = 78;
     kind = "säker vinnare";
     reasons.push(
-      `Säker vinnare 2 @ ${o2.toFixed(2).replace(".", ",")} (band ca 2,00)`
+      `Säker vinnare 2 @ ${o2.toFixed(2).replace(".", ",")} (band ca 2,00) · ${profile.label}`
     );
   }
 
   // 2) Mittfält-underdog mot kort favorit (4,xx-mönster)
+  // England/Championship/Allsvenskan: mönstret väger tyngre (hög paritet)
   if (
     !pick &&
     isMidUnderdogOdds(dogOdds) &&
     favOdds <= VALUE_ODDS_INSIGHTS.shortFavMax &&
-    favOdds >= 1.45
+    favOdds >= 1.4
   ) {
     pick = dog;
-    confidence = 72;
+    confidence = 70 + Math.round(profile.parity * 6);
     kind = "mittfält-underdog";
     reasons.push(
       `Mittfält-underdog ${dog} @ ${dogOdds
         .toFixed(2)
         .replace(".", ",")} mot favorit ${fav} @ ${favOdds
         .toFixed(2)
-        .replace(".", ",")} – samma 4,xx-mönster som övrig analys`
+        .replace(".", ",")} · ${profile.label}`
     );
   }
 
-  // 3) Tydlig favorit med utjämnarpress (bakunder jagar – matchen “lever”)
-  // Hockey: favoritbandet lite bredare (fler jämna matcher / X-risk).
-  const favMax = sport === "hockey" ? 2.05 : 1.9;
+  // 3) Tydlig favorit med utjämnarpress – oddsband per nation
   const favNeedsEqualizer =
     sport === "hockey" ? equalizer.level !== "weak" : equalizer.okForOver15;
   if (
     !pick &&
-    favOdds >= 1.35 &&
-    favOdds <= favMax &&
+    favOdds >= bands.favMin &&
+    favOdds <= bands.favMax &&
     favNeedsEqualizer &&
     equalizer.level !== "weak"
   ) {
@@ -1371,43 +1409,44 @@ function build1x2Candidate(
     reasons.push(
       `Favorit ${fav} @ ${favOdds
         .toFixed(2)
-        .replace(".", ",")} med ${equalizer.level} utjämnarpress`
+        .replace(".", ",")} med ${equalizer.level} utjämnarpress · ${profile.label}-band`
     );
   }
 
-  // 4) Kort kryss + svag utjämnarpress / lågmål = X
-  // Hockey regulation: X vanligare – tillåt lite bredare X-band.
-  const xMax = sport === "hockey" ? 3.6 : 3.15;
-  const xMin = sport === "hockey" ? 2.55 : 2.7;
+  // 4) Kryss – nation styr X-band (Serie A/Italien bredare än Eredivisie)
+  const closeTable =
+    homeTable?.rankGapToOpponent != null && homeTable.rankGapToOpponent <= 2;
+  const comfortX =
+    homeTable?.comfort === "comfortable" ||
+    awayTable?.comfort === "comfortable";
   if (
     !pick &&
-    oX <= xMax &&
-    oX >= xMin &&
+    oX <= bands.xMax &&
+    oX >= bands.xMin &&
     (equalizer.level === "weak" ||
-      (markets.under25 != null && markets.under25 <= 1.75) ||
-      (sport === "hockey" && favOdds >= 1.7 && favOdds <= 2.35))
+      closeTable ||
+      comfortX ||
+      (markets.under25 != null && markets.under25 <= 1.8) ||
+      (sport === "hockey" && favOdds >= bands.favMin && favOdds <= bands.favMax) ||
+      profile.drawRate >= 0.28)
   ) {
     pick = "X";
-    confidence = sport === "hockey" ? 68 : 66;
+    confidence = 64 + Math.round(profile.drawRate * 20);
     kind = "kryss / stängt läge";
     reasons.push(
-      sport === "hockey"
-        ? `Kryss X @ ${oX
-            .toFixed(2)
-            .replace(".", ",")} – jämn is / regulation X`
-        : `Kryss X @ ${oX
-            .toFixed(2)
-            .replace(".", ",")} – stängt läge / svag jakt på mål`
+      `Kryss X @ ${oX.toFixed(2).replace(".", ",")} · ${profile.label} (typisk kryssandel ~${Math.round(profile.drawRate * 100)}%)`
     );
+    if (closeTable) reasons.push("jämna tabellplaceringar lyfter X");
+    if (comfortX) reasons.push("tabellkomfort kan öka kryssrisk");
   }
 
   // 5) Hockey fallback: tydlig favorit utan stark equalizer-data
   if (
     !pick &&
     sport === "hockey" &&
-    favOdds >= 1.4 &&
-    favOdds <= 1.85 &&
-    oX >= 3.2
+    favOdds >= bands.favMin &&
+    favOdds <= Math.min(bands.favMax, 1.9) &&
+    oX >= bands.xMin
   ) {
     pick = fav;
     confidence = 64;
@@ -1415,16 +1454,57 @@ function build1x2Candidate(
     reasons.push(
       `Hockey-favorit ${fav} @ ${favOdds
         .toFixed(2)
-        .replace(".", ",")} (regulation 1X2)`
+        .replace(".", ",")} · ${profile.label} (regulation 1X2)`
     );
+  }
+
+  // 6) Tabellstyrd favorit när odds saknar equalizer men gap är stort
+  if (
+    !pick &&
+    sport === "football" &&
+    homeTable?.rank != null &&
+    awayTable?.rank != null &&
+    favOdds >= bands.favMin &&
+    favOdds <= bands.favMax
+  ) {
+    const favRank = favIsHome ? homeTable.rank : awayTable.rank;
+    const dogRank = favIsHome ? awayTable.rank : homeTable.rank;
+    if (
+      favRank != null &&
+      dogRank != null &&
+      dogRank - favRank >= 5 &&
+      homeTable.rankGapToOpponent != null &&
+      homeTable.rankGapToOpponent >= 5
+    ) {
+      pick = fav;
+      confidence = 67;
+      kind = "tabellfavorit";
+      reasons.push(
+        `Tabellfavorit ${fav} (${favRank}:a vs ${dogRank}:a) · ${profile.label} – odds ${favOdds
+          .toFixed(2)
+          .replace(".", ",")}`
+      );
+    }
   }
 
   if (!pick) return null;
 
-  // Undvik ultrakorta / longshots som huvudtips
+  // Undvik ultrakorta / longshots – max per ligaprofil
   const pickOdds = pick === "1" ? o1 : pick === "2" ? o2 : oX;
-  if (pickOdds < 1.28 || pickOdds > 5.5) return null;
+  if (pickOdds < 1.28 || pickOdds > bands.pickMax) return null;
 
+  // Straffa ultrakort favorit i högparitetsligor
+  const shortPen = shortFavouritePenalty(favOdds, profile);
+  if (pick === fav && shortPen > 4) {
+    confidence = Math.max(55, confidence - Math.round(shortPen / 2));
+    reasons.push(
+      `${profile.label}: favorit @ ${favOdds
+        .toFixed(2)
+        .replace(".", ",")} kortare än typiskt – sänkt konfidens`
+    );
+  }
+
+  reasons.unshift(profile.note);
   if (sport === "hockey") {
     reasons.unshift("Ishockey · 1X2 ordinarie tid (X efter 60 min)");
   } else {
@@ -1437,35 +1517,32 @@ function build1x2Candidate(
   for (const p of equalizer.points.slice(0, 2)) {
     if (!reasons.includes(p)) reasons.push(p);
   }
+  if (homeTable?.note && homeTable.note !== "ingen tabelldata") {
+    reasons.push(`Hemma: ${homeTable.note}`);
+  }
+  if (awayTable?.note && awayTable.note !== "ingen tabelldata") {
+    reasons.push(`Borta: ${awayTable.note}`);
+  }
   if (rivalry.level !== "none") reasons.push(rivalry.note);
   if (sport !== "hockey" && redCard.level !== "low") {
     reasons.push(`rött kort: ${redCard.note}`);
   }
 
   let score = confidence * 1.15 + equalizer.score * (sport === "hockey" ? 2 : 3);
+  score += profile.scoreBoost;
   if (kind === "säker vinnare") score += 10;
-  if (kind === "mittfält-underdog") score += 12;
+  if (kind === "mittfält-underdog") score += 10 + Math.round(profile.parity * 4);
   if (kind === "favorit + utjämnarpress") score += 6;
   if (kind === "hockey-favorit") score += 4;
+  if (kind === "tabellfavorit") score += 5;
+  if (kind === "kryss / stängt läge") score += Math.round(profile.drawRate * 12);
   if (equalizer.level === "strong" && pick !== "X") score += 4;
   if (equalizer.warnings.length) score -= equalizer.warnings.length * 5;
+  score -= shortPen * 0.35;
 
   if (sport === "hockey") {
     const hr = hockeyLeagueRank(league, country);
-    score += Math.max(0, 8 - hr * 3);
-  } else {
-    const topCountry =
-      /england|spanien|spain|italien|italy|tyskland|germany|frankrike|france|nederländerna|netherlands|portugal|sverige|sweden|skottland|scotland/i.test(
-        country
-      );
-    if (
-      topCountry &&
-      /premier league|la liga|serie a|bundesliga|ligue 1|championship|eredivisie|primeira|allsvenskan|liga portugal/i.test(
-        league
-      )
-    ) {
-      score += 5;
-    }
+    score += Math.max(0, 6 - hr * 3);
   }
 
   // xG från målstege som extrakontext (samma data som Ö1,5)
@@ -2016,13 +2093,24 @@ export async function buildOddsetDayTip(opts?: {
   const toAnalyze = dayEvents.slice(0, maxAnalyze);
   // Powerplay-lager på ishockey är tyngre (multi-book + mål + tabell) – begränsa
   const toAnalyzeHockey = hockeyDayEvents.slice(0, 55);
-  const [markets, hockeyPp] = await Promise.all([
+  const footballLeagues = [
+    ...new Set(toAnalyze.map((e) => e.group || "").filter(Boolean)),
+  ];
+  const [markets, hockeyPp, footballTables] = await Promise.all([
     fetchMarketsForEvents(toAnalyze),
     buildHockey1x2LikePowerplay(toAnalyzeHockey, { maxAnalyze: 55 }),
+    loadLeagueTables(footballLeagues),
   ]);
 
   const floorBump = learning.biases.raiseProbFloor;
   const minProb = MIN_OVER15_PROB + floorBump;
+
+  const teamInfoLocal = (name: string, type: "home" | "away"): TeamInfo => {
+    const short = name.split(" ")[0] || name;
+    let id = 0;
+    for (let i = 0; i < name.length; i++) id = (id * 31 + name.charCodeAt(i)) | 0;
+    return { id: Math.abs(id) || 1, name, shortName: short, type };
+  };
 
   const candidates: OddsetCandidate[] = [];
   const candidates1x2: OddsetCandidate[] = [];
@@ -2051,7 +2139,30 @@ export async function buildOddsetDayTip(opts?: {
       }
     }
 
-    const c1 = build1x2Candidate(ev, m, "football");
+    const homeName = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+    const awayName =
+      ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+    const league = ev.group || "";
+    const country = countryOf(ev);
+    const fbProfile = resolveFootballProfile(league, country);
+    const table = footballTables.get(league) ?? null;
+    const homeT = teamInfoLocal(homeName, "home");
+    const awayT = teamInfoLocal(awayName, "away");
+    const tableOpts = {
+      comfortPointGap: fbProfile.comfortPointGap,
+      leagueLabel: fbProfile.label,
+    };
+    const homeTable = table
+      ? buildTableContext(homeT, awayT, table, tableOpts)
+      : null;
+    const awayTable = table
+      ? buildTableContext(awayT, homeT, table, tableOpts)
+      : null;
+
+    const c1 = build1x2Candidate(ev, m, "football", {
+      homeTable,
+      awayTable,
+    });
     if (c1) {
       const adj = oddsetLearningAdjust({
         memory: learning,
@@ -2181,6 +2292,7 @@ export async function buildOddsetDayTip(opts?: {
       "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1.",
       "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",
       "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
+      "Nation/liga styr tänket: NHL ≠ SHL (paritet, kryss, resor, tabell); fotboll PL ≠ Allsvenskan ≠ Serie A (oddsband + tabell).",
       `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter (100 kr-rad × oddsprodukt).`,
       "Lågmålskontroll: Ö1,5 ensamt räcker inte – Ö/U-stege, xG, P(≤1 mål), Under 2,5, BTTS och kryss måste stödja öppet spel.",
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",

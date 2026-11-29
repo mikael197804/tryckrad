@@ -600,10 +600,23 @@ function teamMatch(a: string, b: string): boolean {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
-/** Nation/ligafamilj – lärdomar från PL ska inte styra Allsvenskan o.s.v. */
+/** Nation/ligafamilj – lärdomar från PL ska inte styra Allsvenskan; NHL ≠ SHL. */
 export function leagueNationFamily(league: string | null | undefined): string {
   const l = norm(league || "");
   if (!l) return "";
+  // Hockey först (annars “premiership” krockar med skotsk fotboll)
+  if (l === "nhl" || (l.includes("nhl") && !l.includes("ahl"))) return "nhl";
+  if (l === "shl" || l.includes("swedish hockey")) return "shl";
+  if (l.includes("hockeyallsvenskan")) return "hockey_ha";
+  if (
+    l.includes("liiga") ||
+    l.includes("khl") ||
+    l.includes("extraliga") ||
+    l.includes("nla") ||
+    /\bdel\b/.test(l)
+  ) {
+    return "hockey_europe";
+  }
   if (
     l.includes("allsvenskan") ||
     l.includes("superettan") ||
@@ -644,6 +657,9 @@ export function leagueNationFamily(league: string | null | undefined): string {
   if (l.includes("scottish") || l.includes("premiership")) return "scotland";
   if (l.includes("mls") || l.includes("usl")) return "usa";
   if (l.includes("brasileir") || l.includes("serie a brazil")) return "brazil";
+  if (l.includes("champions league") || l.includes("europa league")) {
+    return "europe_cups";
+  }
   return l.slice(0, 28);
 }
 

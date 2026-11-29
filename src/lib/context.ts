@@ -332,16 +332,20 @@ export async function loadLeagueTables(
 function comfortFor(
   row: StandingRow | null,
   size: number,
-  rows: StandingRow[]
+  rows: StandingRow[],
+  /** Ligaprofil: NHL kräver större poänglucka än SHL. */
+  comfortPointGap = 4
 ): TableContext["comfort"] {
   if (!row || size < 4) return "unknown";
-  const topCut = Math.max(2, Math.ceil(size * 0.25));
+  // Stora serier (NHL 32): “topp” = playoff-band, inte topp-25%
+  const topShare = size >= 24 ? 0.35 : 0.25;
+  const topCut = Math.max(2, Math.ceil(size * topShare));
   const bottomCut = size - Math.max(2, Math.ceil(size * 0.2)) + 1;
 
   if (row.rank <= topCut) {
     const below = rows.find((r) => r.rank === row.rank + 3) ?? rows[rows.length - 1];
     const gap = below ? row.points - below.points : 0;
-    if (gap >= 4 || row.rank <= 2) return "comfortable";
+    if (gap >= comfortPointGap || row.rank <= 2) return "comfortable";
     return "mid";
   }
   if (row.rank >= bottomCut) return "fighting";
@@ -351,22 +355,33 @@ function comfortFor(
 export function buildTableContext(
   team: TeamInfo,
   opponent: TeamInfo,
-  table: LeagueTable | null
+  table: LeagueTable | null,
+  opts?: { comfortPointGap?: number; leagueLabel?: string }
 ): TableContext {
   const standing = matchStanding(team.name, table);
   const oppStanding = matchStanding(opponent.name, table);
-  const comfort = comfortFor(standing, table?.size ?? 0, table?.rows ?? []);
+  const comfort = comfortFor(
+    standing,
+    table?.size ?? 0,
+    table?.rows ?? [],
+    opts?.comfortPointGap ?? 4
+  );
   const rankGap =
     standing && oppStanding ? Math.abs(standing.rank - oppStanding.rank) : null;
 
   const notes: string[] = [];
+  if (opts?.leagueLabel) notes.push(opts.leagueLabel);
   if (standing) {
     notes.push(
       `${standing.rank}:a plats · ${standing.points} p (${standing.played} matcher)`
     );
   }
   if (comfort === "comfortable") {
-    notes.push("bra poängställning – kan sakna udd");
+    notes.push(
+      opts?.comfortPointGap && opts.comfortPointGap >= 8
+        ? "klar poängmarginal i stor serie – kan sakna udd"
+        : "bra poängställning – kan sakna udd"
+    );
   } else if (comfort === "fighting") {
     notes.push("poängjakt / bottenstrid");
   }
