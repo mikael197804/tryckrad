@@ -112,16 +112,32 @@ function defaultSystemIndex(_p: string): number {
 
 type MallarDrawProduct = "powerplay" | "topptipset" | "stryktipset" | "europatipset";
 
-/** Pågående omgång: minst en match har startat, inte alla klara. */
+function stockholmDayKey(ms: number): string {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Stockholm",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(ms));
+}
+
+/**
+ * Pågående omgång för rättningsmall (som Svenska Spel Mina spel):
+ * – dagens kupong (stänger/sparkar i dag) eller tippstängd (Closed)
+ * – inte helt avgjord
+ * – inte morgondagens/framtida Open-kuponger
+ */
 function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
   const matches = draw.matches || [];
   if (!matches.length) return false;
-  let started = 0;
+
   let finished = 0;
+  let started = 0;
+  let firstKick = Number.POSITIVE_INFINITY;
   for (const m of matches) {
     if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
-      started += 1;
       finished += 1;
+      started += 1;
       continue;
     }
     if (m.facit?.status === "live") {
@@ -129,11 +145,31 @@ function isDrawOngoingForMall(draw: DrawBundle, now = Date.now()): boolean {
       continue;
     }
     const start = Date.parse(m.matchStart);
-    if (Number.isFinite(start) && start <= now) started += 1;
+    if (Number.isFinite(start)) {
+      if (start < firstKick) firstKick = start;
+      if (start <= now) started += 1;
+    }
   }
-  if (started === 0) return false;
   if (finished >= matches.length) return false;
-  return true;
+
+  const state = String(draw.drawState || "");
+  const closeMs = Date.parse(draw.closeTime);
+  const today = stockholmDayKey(now);
+  const closeDay = Number.isFinite(closeMs) ? stockholmDayKey(closeMs) : null;
+  const kickDay = Number.isFinite(firstKick)
+    ? stockholmDayKey(firstKick)
+    : null;
+
+  // Tippstängd / Spelas nu
+  if (state === "Closed") return true;
+  if (Number.isFinite(closeMs) && closeMs <= now) return true;
+  if (started > 0) return true;
+
+  // Dagens öppna kupong (t.ex. kvällens Topptipset) – inte morgondagens
+  if (state !== "Finalized" && (closeDay === today || kickDay === today)) {
+    return true;
+  }
+  return false;
 }
 
 function isHockeyTipOngoingForMall(
@@ -1589,11 +1625,18 @@ function MallarHubView() {
           for (const draw of draws) {
             if (!isDrawOngoingForMall(draw, now)) continue;
             const prog = countDrawProgress(draw, now);
+            const sale = draw.netSale
+              ? ` · oms ${String(draw.netSale).replace(",00", "")} kr`
+              : "";
+            const name =
+              draw.productName && draw.productName !== meta.label
+                ? draw.productName
+                : meta.label;
             next.push({
               kind: "draw",
-              key: `${meta.id}:${draw.drawNumber}`,
+              key: `${meta.id}:${draw.apiSlug || meta.id}:${draw.drawNumber}`,
               product: meta.id,
-              label: `${meta.label} · #${draw.drawNumber}`,
+              label: `${name} · #${draw.drawNumber}${sale}`,
               need: meta.need,
               draw,
               ...prog,
@@ -1638,9 +1681,9 @@ function MallarHubView() {
           <div>
             <h2>Rättningsmallar</h2>
             <p className="panel-lead" style={{ margin: 0 }}>
-              Bara pågående spel (minst en match har startat). Omgångar som
-              startar senare visas inte här. Rättningsmallarna ligger bara under
-              Mallar – inte under respektive spelknapp.
+              Dagens / tippstängda omgångar (t.ex. Topptipset som körs nu) –
+              inte morgondagens kuponger. Fyll tippet, lås, tryck 1X2 så
+              uppdateras utdelningen. Mallarna finns bara här.
             </p>
           </div>
           <button
