@@ -1637,10 +1637,13 @@ function MallarHubView() {
             const sale = draw.netSale
               ? ` · oms ${String(draw.netSale).replace(",00", "")} kr`
               : "";
+            // Mina spel visar "Topptipset" även för Extra/Stryk
             const name =
-              draw.productName && draw.productName !== meta.label
-                ? draw.productName
-                : meta.label;
+              meta.id === "topptipset"
+                ? "Topptipset"
+                : draw.productName && draw.productName !== meta.label
+                  ? draw.productName
+                  : meta.label;
             next.push({
               kind: "draw",
               key: `${meta.id}:${draw.apiSlug || meta.id}:${draw.drawNumber}`,
@@ -1663,7 +1666,13 @@ function MallarHubView() {
             ...prog,
           });
         }
-        next.sort((a, b) => b.started - a.started || a.label.localeCompare(b.label, "sv"));
+        // Spelas nu med flest klara matcher först (t.ex. Topptipset 4/8 klara)
+        next.sort(
+          (a, b) =>
+            b.finished - a.finished ||
+            b.started - a.started ||
+            a.label.localeCompare(b.label, "sv")
+        );
         setItems(next);
         setActiveKey((prev) =>
           prev && next.some((x) => x.key === prev) ? prev : null
@@ -3598,6 +3607,7 @@ function MyCouponView({
     source: "ft" | "user" | "live" | "none";
     label: string;
   } => {
+    // Klara matcher (t.ex. 2–5) låses alltid till officiellt FT-facit
     if (m.facit?.status === "ft" && m.facit.outcome) {
       return {
         outcome: m.facit.outcome,
@@ -3983,6 +3993,8 @@ function MyCouponView({
               {(["1", "X", "2"] as Outcome[]).map((o) => {
                 const tipped = p.outcomes.includes(o);
                 const isOutcome = resolved.outcome === o;
+                // Olåst: tippa även på klara matcher (2–5). Låst: FT-utfall går inte att ändra.
+                const markDisabled = locked && finished;
                 return (
                   <button
                     key={o}
@@ -4000,7 +4012,7 @@ function MyCouponView({
                         ? `Utfall match ${p.eventNumber} ${o}`
                         : `Tipp match ${p.eventNumber} ${o}`
                     }
-                    disabled={finished}
+                    disabled={markDisabled}
                     onClick={() => onMarkClick(p.eventNumber, o)}
                   >
                     {o}
