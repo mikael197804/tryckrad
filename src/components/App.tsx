@@ -1652,10 +1652,17 @@ function MallarHubView() {
             const sale = draw.netSale
               ? ` · oms ${String(draw.netSale).replace(",00", "")} kr`
               : "";
-            // Mina spel visar "Topptipset" även för Extra/Stryk
+            // Daglig / Extra (Europa) / Stryk – samma produktfamilj, olika kuponger
+            const slug = draw.apiSlug || "";
             const name =
               meta.id === "topptipset"
-                ? "Topptipset"
+                ? slug === "topptipsetextra" ||
+                  /extra|europa/i.test(draw.productName || "")
+                  ? "Topptipset Europa"
+                  : slug === "topptipsetstryk" ||
+                      /stryk/i.test(draw.productName || "")
+                    ? "Topptipset Stryk"
+                    : "Topptipset"
                 : draw.productName && draw.productName !== meta.label
                   ? draw.productName
                   : meta.label;
