@@ -1351,14 +1351,59 @@ type ProductKind =
   | "hockey9"
   | "v75"
   | "v64"
-  | "tvilling";
+  | "tvilling"
+  | "mallar";
 
-const DRAW_PRODUCTS: Array<Exclude<ProductKind, "oddset" | "hockey9" | "v75" | "v64" | "tvilling">> = [
+const DRAW_PRODUCTS: Array<
+  Exclude<
+    ProductKind,
+    "oddset" | "hockey9" | "v75" | "v64" | "tvilling" | "mallar"
+  >
+> = [
   "topptipset",
   "powerplay",
   "stryktipset",
   "europatipset",
   "maltipset",
+];
+
+/** Rättningsmallar (minst 8 rätt) – egen kolumn efter Tvilling. */
+const CORRECTION_TEMPLATE_ENTRIES: Array<{
+  id: Exclude<ProductKind, "mallar" | "oddset" | "v75" | "v64" | "tvilling" | "maltipset">;
+  label: string;
+  need: string;
+  blurb: string;
+}> = [
+  {
+    id: "topptipset",
+    label: "Topptipset",
+    need: "8/8 rätt",
+    blurb: "Lås tipprad, simulera kvarvarande, utdelning via omsättning × 70 %.",
+  },
+  {
+    id: "powerplay",
+    label: "Powerplay",
+    need: "8/8 rätt",
+    blurb: "Samma mall som Topp – lås, facit på öppna matcher, manuell utdelning.",
+  },
+  {
+    id: "hockey9",
+    label: "Hockey 9",
+    need: "8/9 rätt",
+    blurb: "Niorad med lås, simulerat utfall och oddsprodukt (100 kr).",
+  },
+  {
+    id: "stryktipset",
+    label: "Stryktipset",
+    need: "≈10/13 rätt",
+    blurb: "Rättningsmall mot din tipprad – klara matcher låsta.",
+  },
+  {
+    id: "europatipset",
+    label: "Europatipset",
+    need: "≈10/13 rätt",
+    blurb: "Samma rättningsmall som Stryk för Europa-omgången.",
+  },
 ];
 
 const HISTORY_PRODUCT_COLUMNS: Array<{
@@ -1399,7 +1444,43 @@ function productLabel(p: ProductKind): string {
       return "V64";
     case "tvilling":
       return "Tvilling";
+    case "mallar":
+      return "Mallar";
   }
+}
+
+function MallarHubView({
+  onOpen,
+}: {
+  onOpen: (product: (typeof CORRECTION_TEMPLATE_ENTRIES)[number]["id"]) => void;
+}) {
+  return (
+    <div className="rise">
+      <section className="panel">
+        <h2>Rättningsmallar</h2>
+        <p className="panel-lead">
+          Alla mallar för spel där minst åtta rätt krävs. Öppna en kolumn,
+          fyll tippet, lås raden och sätt utfall bara på kvarvarande matcher.
+        </p>
+        <div className="mallar-hub-grid" role="list">
+          {CORRECTION_TEMPLATE_ENTRIES.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="listitem"
+              className="mallar-hub-card"
+              onClick={() => onOpen(entry.id)}
+            >
+              <span className="mallar-hub-name">{entry.label}</span>
+              <span className="mallar-hub-need">{entry.need}</span>
+              <span className="mallar-hub-blurb">{entry.blurb}</span>
+              <span className="mallar-hub-open">Öppna rättningsmall →</span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function fmtKr(n: number | null | undefined): string {
@@ -6108,6 +6189,11 @@ export default function App() {
       setData(null);
       setOddset(null);
       setV75(null);
+    } else if (next === "mallar") {
+      setData(null);
+      setOddset(null);
+      setV75(null);
+      setTvilling(null);
     } else {
       setData(null);
       setOddset(null);
@@ -6190,7 +6276,10 @@ export default function App() {
           setRefreshing(true);
         }
 
-        if (forProduct === "v75" || forProduct === "v64") {
+        if (forProduct === "mallar") {
+          // Hub-sida – ingen API-hämtning
+          if (!isCurrent()) return;
+        } else if (forProduct === "v75" || forProduct === "v64") {
           const label = forProduct === "v64" ? "V64" : "V75";
           const res = await fetch(
             `/api/${forProduct}${fresh ? "?fresh=1" : ""}`,
@@ -6666,6 +6755,7 @@ export default function App() {
   const tvillingMatches = !!tvilling && product === "tvilling";
   const drawsMatch = !!data && data.product === product;
   const contentPending =
+    product !== "mallar" &&
     !error &&
     (loading ||
       ((product === "oddset" || product === "hockey9") && !oddset) ||
@@ -6818,7 +6908,8 @@ export default function App() {
               product === "hockey9" ||
               product === "v75" ||
               product === "v64" ||
-              product === "tvilling"
+              product === "tvilling" ||
+              product === "mallar"
             }
             title="Hoppa till 1X2-tips från analys"
           >
@@ -6882,6 +6973,15 @@ export default function App() {
             <span className="btn-label-full">Tvilling</span>
             <span className="btn-label-short">Tvil</span>
           </button>
+          <button
+            type="button"
+            className={`product-btn ${product === "mallar" ? "active" : ""}`}
+            onClick={() => switchProduct("mallar")}
+            title="Alla rättningsmallar (8+ rätt)"
+          >
+            <span className="btn-label-full">Mallar</span>
+            <span className="btn-label-short">Mall</span>
+          </button>
           {authUser?.isOwner && (
             <a
               className="product-btn"
@@ -6937,27 +7037,29 @@ export default function App() {
               {authUser.isOwner ? " · huvudkonto" : ""}
             </span>
           )}{" "}
-          {product === "v75" || product === "v64"
-            ? v75
-              ? `Uppdaterad ${fmtTime(v75.generatedAt)} · ${
-                  v75.product || (product === "v64" ? "V64" : "V75")
-                } ${v75.playDate}`
-              : `Hämtar ${product === "v64" ? "V64" : "V75"}…`
-            : product === "tvilling"
-              ? tvilling
-                ? `Uppdaterad ${fmtTime(tvilling.generatedAt)} · Tvilling ${tvilling.playDate}`
-                : "Hämtar Tvilling…"
-              : product === "oddset" || product === "hockey9"
-                ? oddset
-                  ? `Uppdaterad ${fmtTime(oddset.generatedAt)} · ${
-                      product === "hockey9" ? "Hockey 9" : "Oddset"
-                    } ${oddset.playDate}`
-                  : product === "hockey9"
-                    ? "Hämtar Hockey 9…"
-                    : "Hämtar Oddset…"
-                : data
-                  ? `Uppdaterad ${fmtTime(data.generatedAt)} · ${data.draws.length} omgångar`
-                  : "Hämtar Svenska Spel…"}
+          {product === "mallar"
+            ? "Rättningsmallar · Topp, PP, Hockey 9, Stryk, Europa"
+            : product === "v75" || product === "v64"
+              ? v75
+                ? `Uppdaterad ${fmtTime(v75.generatedAt)} · ${
+                    v75.product || (product === "v64" ? "V64" : "V75")
+                  } ${v75.playDate}`
+                : `Hämtar ${product === "v64" ? "V64" : "V75"}…`
+              : product === "tvilling"
+                ? tvilling
+                  ? `Uppdaterad ${fmtTime(tvilling.generatedAt)} · Tvilling ${tvilling.playDate}`
+                  : "Hämtar Tvilling…"
+                : product === "oddset" || product === "hockey9"
+                  ? oddset
+                    ? `Uppdaterad ${fmtTime(oddset.generatedAt)} · ${
+                        product === "hockey9" ? "Hockey 9" : "Oddset"
+                      } ${oddset.playDate}`
+                    : product === "hockey9"
+                      ? "Hämtar Hockey 9…"
+                      : "Hämtar Oddset…"
+                  : data
+                    ? `Uppdaterad ${fmtTime(data.generatedAt)} · ${data.draws.length} omgångar`
+                    : "Hämtar Svenska Spel…"}
           {refreshing ? " · uppdaterar…" : ""}
           {lastFreshAt ? ` · färsk före stopp ${fmtTime(lastFreshAt)}` : ""}
         </div>
@@ -7013,6 +7115,15 @@ export default function App() {
       )}
       {error && <div className="status-banner error">{error}</div>}
 
+      {product === "mallar" && (
+        <MallarHubView
+          onOpen={(p) => {
+            switchProduct(p);
+            setSelectedSystem(defaultSystemIndex(p));
+          }}
+        />
+      )}
+
       {!contentPending && !error && product === "oddset" && oddset && (
         <OddsetView tip={oddset} />
       )}
@@ -7040,7 +7151,8 @@ export default function App() {
         product !== "hockey9" &&
         product !== "v75" &&
         product !== "v64" &&
-        product !== "tvilling" && (
+        product !== "tvilling" &&
+        product !== "mallar" && (
         <>
           <nav className="draw-tabs" aria-label="Speltillfällen">
             {data.draws.map((d, idx) => {

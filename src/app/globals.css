@@ -651,6 +651,66 @@ a.product-btn:hover {
   margin-top: 0.35rem;
 }
 
+.mallar-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.mallar-hub-card {
+  appearance: none;
+  text-align: left;
+  cursor: pointer;
+  padding: 1rem 1rem 0.9rem;
+  border-radius: 14px;
+  border: 1px solid rgba(120, 220, 160, 0.32);
+  background: linear-gradient(
+    165deg,
+    rgba(22, 48, 36, 0.95),
+    rgba(10, 22, 16, 0.98)
+  );
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-height: 138px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.mallar-hub-card:hover,
+.mallar-hub-card:focus-visible {
+  border-color: rgba(120, 220, 160, 0.65);
+  outline: none;
+  transform: translateY(-1px);
+}
+
+.mallar-hub-name {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: rgba(223, 247, 234, 0.98);
+}
+
+.mallar-hub-need {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: rgba(120, 220, 160, 0.95);
+}
+
+.mallar-hub-blurb {
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.mallar-hub-open {
+  margin-top: auto;
+  padding-top: 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: rgba(160, 240, 200, 0.95);
+}
+
 .history-library-card {
   appearance: none;
   text-align: left;
