@@ -349,41 +349,47 @@ export async function fetchOptionalPowerplayDraw(
 
 /** Hitta högsta befintliga Topptipset-drawNumber (list-API kräver nyckel). */
 async function findLatestTopptipsetDrawNumber(): Promise<number> {
-  // Expansiv sökning uppåt, sedan binärsök i sista fönstret
-  let step = 64;
-  let probe = 4400;
-  let best = 4400;
-  const first = await fetchOptionalDraw("topptipset", probe);
-  if (!first) {
-    probe = 1;
-    step = 256;
-  } else {
-    best = probe;
+  // Snabb sond: hitta en giltig ankare högt upp, gå sedan uppåt till latest.
+  const seeds = [5200, 5000, 4800, 4600, 4500, 4470, 4400, 4200, 4000];
+  let anchor: number | null = null;
+  // Parallell första träff bland seeds (högsta som finns)
+  {
+    const hits = (
+      await Promise.all(
+        seeds.map(async (n) =>
+          (await fetchOptionalDraw("topptipset", n)) ? n : 0
+        )
+      )
+    ).filter((n) => n > 0);
+    if (hits.length) anchor = Math.max(...hits);
+  }
+  if (anchor == null) {
+    // Sista utväg: grov parallell-sweep
+    const sweep: number[] = [];
+    for (let n = 3500; n <= 5500; n += 50) sweep.push(n);
+    const found = (
+      await Promise.all(
+        sweep.map(async (n) => ((await fetchOptionalDraw("topptipset", n)) ? n : 0))
+      )
+    ).filter((n) => n > 0);
+    if (!found.length) return 4400;
+    anchor = Math.max(...found);
   }
 
-  while (probe < 20000) {
-    const next = probe + step;
-    const draw = await fetchOptionalDraw("topptipset", next);
-    if (draw) {
-      best = next;
-      probe = next;
-      step = Math.min(step * 2, 512);
-    } else {
-      break;
-    }
-  }
-
-  let lo = best + 1;
-  let hi = probe + step;
-  while (lo <= hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    const draw = await fetchOptionalDraw("topptipset", mid);
-    if (draw) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
+  let best = anchor;
+  // Gå uppåt i parallella chunkar tills 404
+  for (;;) {
+    const probes = [best + 1, best + 2, best + 3, best + 4, best + 5];
+    const hits = (
+      await Promise.all(
+        probes.map(async (n) => {
+          const d = await fetchOptionalDraw("topptipset", n);
+          return d ? n : 0;
+        })
+      )
+    ).filter((n) => n > 0);
+    if (!hits.length) break;
+    best = Math.max(...hits);
   }
   return best;
 }
@@ -406,10 +412,15 @@ function isOpenOrRecentResultDraw(
 }
 
 /** Dagliga Topptipset-omgångar (productId 25) – inkl. nyligen stängda för facit. */
-async function fetchDailyTopptipsetDraws(): Promise<RawDraw[]> {
+async function fetchDailyTopptipsetDraws(
+  opts?: { compact?: boolean }
+): Promise<RawDraw[]> {
   const latest = await findLatestTopptipsetDrawNumber();
-  const start = Math.max(1, latest - 18);
-  const end = latest + 4;
+  // compact: färre omgångar (Mallar / snabb vy) – fortfarande dagens Open
+  const back = opts?.compact ? 8 : 14;
+  const ahead = opts?.compact ? 2 : 3;
+  const start = Math.max(1, latest - back);
+  const end = latest + ahead;
   const numbers: number[] = [];
   for (let n = start; n <= end; n++) numbers.push(n);
 
@@ -479,12 +490,15 @@ async function fetchRelatedTopptipsetDraws(): Promise<RawDraw[]> {
 /**
  * Topptipset list kräver accesskey.
  * Hämtar: (1) dagliga topptipset-omgångar + (2) Stryk/Europa-relaterade.
+ * `compact`: snabbare (färre sonder + hoppa Stryk/Extra) – för Mallar.
  */
-export async function fetchTopptipsetDraws(): Promise<RawDraw[]> {
-  const [daily, related] = await Promise.all([
-    fetchDailyTopptipsetDraws(),
-    fetchRelatedTopptipsetDraws(),
-  ]);
+export async function fetchTopptipsetDraws(
+  opts?: { compact?: boolean }
+): Promise<RawDraw[]> {
+  const daily = await fetchDailyTopptipsetDraws({ compact: opts?.compact });
+  const related = opts?.compact
+    ? []
+    : await fetchRelatedTopptipsetDraws();
 
   const found: RawDraw[] = [];
   const seen = new Set<string>();
@@ -621,9 +635,10 @@ export async function fetchMaltipsetDraws(): Promise<RawDraw[]> {
 }
 
 export async function fetchDrawsForProduct(
-  product: ProductKind
+  product: ProductKind,
+  opts?: { compact?: boolean }
 ): Promise<RawDraw[]> {
-  if (product === "topptipset") return fetchTopptipsetDraws();
+  if (product === "topptipset") return fetchTopptipsetDraws(opts);
   if (product === "stryktipset") return fetchStryktipsetDraws();
   if (product === "europatipset") return fetchEuropatipsetDraws();
   if (product === "maltipset") return fetchMaltipsetDraws();

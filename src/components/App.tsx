@@ -1592,12 +1592,21 @@ function MallarHubView() {
       setError(null);
       try {
         const drawFetches = MALLAR_DRAW_PRODUCTS.map(async (meta) => {
-          const res = await fetch(`/api/draws?product=${meta.id}`, {
-            cache: "no-store",
-          });
-          const json = (await res.json()) as ApiResponse;
-          if (!res.ok) throw new Error(json.error || `Kunde inte hämta ${meta.label}`);
-          return { meta, draws: json.draws || [] };
+          try {
+            const res = await fetch(
+              `/api/draws?product=${meta.id}&light=1&fresh=1`,
+              { cache: "no-store" }
+            );
+            const json = (await res.json()) as ApiResponse;
+            if (!res.ok) {
+              console.warn(`Mallar: ${meta.label} misslyckades`, json.error);
+              return { meta, draws: [] as DrawBundle[] };
+            }
+            return { meta, draws: json.draws || [] };
+          } catch (e) {
+            console.warn(`Mallar: ${meta.label} fel`, e);
+            return { meta, draws: [] as DrawBundle[] };
+          }
         });
         const oddsetRes = fetch("/api/oddset", {
           method: "POST",
@@ -1659,6 +1668,9 @@ function MallarHubView() {
         setActiveKey((prev) =>
           prev && next.some((x) => x.key === prev) ? prev : null
         );
+        if (!next.length) {
+          setError(null);
+        }
       } catch (e) {
         if (!cancelled) {
           setError(e instanceof Error ? e.message : "Kunde inte ladda mallar");

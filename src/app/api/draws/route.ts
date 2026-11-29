@@ -6,6 +6,7 @@ import type { ProductKind } from "../../../lib/svenskaspel";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,10 +24,16 @@ export async function GET(req: NextRequest) {
     const fresh =
       req.nextUrl.searchParams.get("fresh") === "1" ||
       req.nextUrl.searchParams.get("fresh") === "true";
+    const light =
+      req.nextUrl.searchParams.get("light") === "1" ||
+      req.nextUrl.searchParams.get("light") === "true" ||
+      req.nextUrl.searchParams.get("mallar") === "1";
 
     const draws = fresh
-      ? await runWithFreshFetch(() => buildAllDrawBundles(product))
-      : await buildAllDrawBundles(product);
+      ? await runWithFreshFetch(() =>
+          buildAllDrawBundles(product, { light })
+        )
+      : await buildAllDrawBundles(product, { light });
 
     return NextResponse.json({
       generatedAt: new Date().toISOString(),
@@ -35,6 +42,7 @@ export async function GET(req: NextRequest) {
       draws,
       preCloseRefreshMinutes: PRE_CLOSE_REFRESH_MS / 60000,
       fresh,
+      light,
       disclaimer:
         "Analysverktyg – inga spelråd med garanti. Spela ansvarsfullt (18+).",
     });
