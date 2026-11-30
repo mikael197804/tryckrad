@@ -4630,6 +4630,24 @@ function effectiveOddsetOutcome(
   return outcome || "pending";
 }
 
+/** Avgjord tipp ska bara synas under Resultat, inte bland öppna Oddset-tips. */
+function isOddsetTipSettled(
+  c: { kickoff: string },
+  tracked?: OddsetTrackedTip | null
+): boolean {
+  const o = effectiveOddsetOutcome(tracked, c.kickoff);
+  return o === "won" || o === "lost";
+}
+
+function filterOpenOddsetTips(
+  list: OddsetCandidate[],
+  trackedByKey: Map<string, OddsetTrackedTip>
+): OddsetCandidate[] {
+  return list.filter(
+    (c) => !isOddsetTipSettled(c, trackedByKey.get(oddsetTrackKey(c)))
+  );
+}
+
 function OddsetPickCard({
   c,
   index,
@@ -5432,21 +5450,27 @@ function HistoryView({
 }
 
 function Hockey9View({ tip }: { tip: OddsetDayTip }) {
-  const picksHockey1x2 = sortOddsetByKickoff(tip.selectedHockey1x2 || []);
   const picksHockey = tip.picksHockey1x2 ?? 9;
   const tracked = (tip.tracked || []).filter(
     (t) => t.sport === "hockey" || (t.market === "1x2" && /hockey/i.test(t.league || ""))
   );
   const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
-  const openKeys = new Set(picksHockey1x2.map((p) => oddsetTrackKey(p)));
-  const history = tracked.filter((x) => !openKeys.has(oddsetTrackKey(x)));
-  const retention = tip.retentionHours ?? TIP_HISTORY_RETENTION_HOURS;
+  const picksHockey1x2 = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selectedHockey1x2 || []),
+    trackedByKey
+  );
+  const settledCount = tracked.filter(
+    (x) => x.outcome === "won" || x.outcome === "lost"
+  ).length;
   const won = tracked.filter((x) => x.outcome === "won").length;
   const lost = tracked.filter((x) => x.outcome === "lost").length;
-  const extraHockey1x2 = sortOddsetByKickoff(
-    (tip.candidatesHockey1x2 || []).filter(
-      (c) => !picksHockey1x2.some((p) => p.eventId === c.eventId)
-    )
+  const extraHockey1x2 = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidatesHockey1x2 || []).filter(
+        (c) => !picksHockey1x2.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
   );
 
   return (
@@ -5594,19 +5618,14 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
         )}
       </section>
 
-      {history.length > 0 && (
+      {settledCount > 0 && (
         <section className="panel">
-          <h2>Hockey-tips senaste {retention} h ({history.length})</h2>
-          <div className="match-cards">
-            {history.map((c, i) => (
-              <OddsetPickCard
-                key={`hist-${oddsetTrackKey(c)}`}
-                c={c}
-                index={i + 1}
-                tracked={c}
-              />
-            ))}
-          </div>
+          <p className="panel-lead" style={{ margin: 0 }}>
+            {settledCount} avgjorda tipp
+            {settledCount === 1 ? "" : "ar"} syns under{" "}
+            <strong>Resultat → Hockey 9</strong>
+            {won + lost > 0 ? ` (${won} rätt / ${lost} fel)` : ""}.
+          </p>
         </section>
       )}
 
@@ -5643,45 +5662,65 @@ function sortOddsetByKickoff<T extends { kickoff: string; score?: number }>(
 }
 
 function OddsetView({ tip }: { tip: OddsetDayTip }) {
-  const picks = sortOddsetByKickoff(tip.selected || []);
-  const picks1x2 = sortOddsetByKickoff(tip.selected1x2 || []);
-  const picksRed = sortOddsetByKickoff(tip.selectedRedCard || []);
-  const picksYellow = sortOddsetByKickoff(tip.selectedYellowCards || []);
   const picksPerDay = tip.picksPerDay ?? 5;
   const picksCards = tip.picksCards ?? 5;
   const tracked = (tip.tracked || []).filter((t) => t.sport !== "hockey");
   const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
-  const openKeys = new Set(
-    [...picks, ...picks1x2, ...picksRed, ...picksYellow].map((p) =>
-      oddsetTrackKey(p)
-    )
+  const picks = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selected || []),
+    trackedByKey
   );
-  const history = tracked.filter((x) => !openKeys.has(oddsetTrackKey(x)));
-  const retention = tip.retentionHours ?? TIP_HISTORY_RETENTION_HOURS;
+  const picks1x2 = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selected1x2 || []),
+    trackedByKey
+  );
+  const picksRed = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selectedRedCard || []),
+    trackedByKey
+  );
+  const picksYellow = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selectedYellowCards || []),
+    trackedByKey
+  );
+  const settledCount = tracked.filter(
+    (x) => x.outcome === "won" || x.outcome === "lost"
+  ).length;
   const won = tracked.filter((x) => x.outcome === "won").length;
   const lost = tracked.filter((x) => x.outcome === "lost").length;
   const learning = tip.learning;
   const missLessons = (learning?.lessons || []).filter((l) => !l.hit).slice(0, 6);
   const hitLessons = (learning?.lessons || []).filter((l) => l.hit).slice(0, 3);
-  const extraOver = sortOddsetByKickoff(
-    (tip.candidates || []).filter(
-      (c) => !picks.some((p) => p.eventId === c.eventId)
-    )
+  const extraOver = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidates || []).filter(
+        (c) => !picks.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
   );
-  const extra1x2 = sortOddsetByKickoff(
-    (tip.candidates1x2 || []).filter(
-      (c) => !picks1x2.some((p) => p.eventId === c.eventId)
-    )
+  const extra1x2 = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidates1x2 || []).filter(
+        (c) => !picks1x2.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
   );
-  const extraRed = sortOddsetByKickoff(
-    (tip.candidatesRedCard || []).filter(
-      (c) => !picksRed.some((p) => p.eventId === c.eventId)
-    )
+  const extraRed = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidatesRedCard || []).filter(
+        (c) => !picksRed.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
   );
-  const extraYellow = sortOddsetByKickoff(
-    (tip.candidatesYellowCards || []).filter(
-      (c) => !picksYellow.some((p) => p.eventId === c.eventId)
-    )
+  const extraYellow = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidatesYellowCards || []).filter(
+        (c) => !picksYellow.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
   );
 
   return (
@@ -5967,25 +6006,14 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
         )}
       </section>
 
-      {history.length > 0 && (
+      {settledCount > 0 && (
         <section className="panel">
-          <h2>
-            Sparade tips · {TIP_HISTORY_SETTLED_DAYS} dagar ({history.length})
-          </h2>
-          <p className="panel-lead">
-            Grönt = rätt, rött = fel. Avgjorda tips sparas och räknas in i
-            Resultat-statistiken.
+          <p className="panel-lead" style={{ margin: 0 }}>
+            {settledCount} avgjorda tipp
+            {settledCount === 1 ? "" : "ar"} syns under{" "}
+            <strong>Resultat → Oddset</strong>
+            {won + lost > 0 ? ` (${won} rätt / ${lost} fel)` : ""}.
           </p>
-          <div className="match-cards">
-            {history.map((c, i) => (
-              <OddsetPickCard
-                key={`hist-${oddsetTrackKey(c)}`}
-                c={c}
-                index={i + 1}
-                tracked={c}
-              />
-            ))}
-          </div>
         </section>
       )}
 
