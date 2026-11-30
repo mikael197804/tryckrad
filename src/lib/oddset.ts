@@ -2254,18 +2254,28 @@ export async function buildOddsetDayTip(opts?: {
   sortCandidates(candidatesRedCard);
   sortCandidates(candidatesYellowCards);
   sortCandidates(candidatesHockey1x2);
-  const selected = selectUniquePicks(candidates, PICKS_PER_DAY);
-  const selected1x2 = selectUniquePicks(candidates1x2, PICKS_PER_DAY);
-  const selectedRedCard = selectUniquePicks(candidatesRedCard, PICKS_CARDS);
-  const selectedYellowCards = selectUniquePicks(
-    candidatesYellowCards,
-    PICKS_CARDS
+  /** Tipslistor i tidsordning (avspark) – lättare att hitta matchen. */
+  const byKickoff = (list: OddsetCandidate[]) =>
+    [...list].sort(
+      (a, b) =>
+        new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime() ||
+        b.score - a.score
+    );
+  const selected = byKickoff(selectUniquePicks(candidates, PICKS_PER_DAY));
+  const selected1x2 = byKickoff(
+    selectUniquePicks(candidates1x2, PICKS_PER_DAY)
+  );
+  const selectedRedCard = byKickoff(
+    selectUniquePicks(candidatesRedCard, PICKS_CARDS)
+  );
+  const selectedYellowCards = byKickoff(
+    selectUniquePicks(candidatesYellowCards, PICKS_CARDS)
   );
   const hockeyPick = selectHockey9ForMinPayout(
     candidatesHockey1x2,
     PICKS_HOCKEY_1X2
   );
-  const selectedHockey1x2 = hockeyPick.picks;
+  const selectedHockey1x2 = byKickoff(hockeyPick.picks);
   const hockeyAlerts = hockeyPp.alerts || emptyHockeyAlerts();
 
   await rememberOddsetTips([

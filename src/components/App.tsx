@@ -2893,7 +2893,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     ]) {
       if (!byId.has(c.eventId)) byId.set(c.eventId, c);
     }
-    return [...byId.values()];
+    return sortOddsetByKickoff([...byId.values()]);
   }, [tip.selectedHockey1x2, tip.candidatesHockey1x2]);
 
   const playDate = tip.playDate || tip.playDateLabel || "hockey9";
@@ -2918,7 +2918,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
 
   const loadBoot = () => {
     const saved = loadMyRowState("hockey9", drawKey);
-    const fromTip = (tip.selectedHockey1x2 || []).slice(0, limit).map((c) => ({
+    const fromTip = sortOddsetByKickoff(tip.selectedHockey1x2 || [])
+      .slice(0, limit)
+      .map((c) => ({
       eventId: c.eventId,
       outcomes: (c.pickCover?.length
         ? [...c.pickCover]
@@ -3188,7 +3190,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
   const resetToTips = () => {
     if (locked) return;
     setSlots(
-      (tip.selectedHockey1x2 || []).slice(0, limit).map((c) => ({
+      sortOddsetByKickoff(tip.selectedHockey1x2 || [])
+        .slice(0, limit)
+        .map((c) => ({
         eventId: c.eventId,
         outcomes: (c.pickCover?.length
           ? [...c.pickCover]
@@ -5428,7 +5432,7 @@ function HistoryView({
 }
 
 function Hockey9View({ tip }: { tip: OddsetDayTip }) {
-  const picksHockey1x2 = tip.selectedHockey1x2 || [];
+  const picksHockey1x2 = sortOddsetByKickoff(tip.selectedHockey1x2 || []);
   const picksHockey = tip.picksHockey1x2 ?? 9;
   const tracked = (tip.tracked || []).filter(
     (t) => t.sport === "hockey" || (t.market === "1x2" && /hockey/i.test(t.league || ""))
@@ -5439,8 +5443,10 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
   const retention = tip.retentionHours ?? TIP_HISTORY_RETENTION_HOURS;
   const won = tracked.filter((x) => x.outcome === "won").length;
   const lost = tracked.filter((x) => x.outcome === "lost").length;
-  const extraHockey1x2 = (tip.candidatesHockey1x2 || []).slice(
-    picksHockey1x2.length
+  const extraHockey1x2 = sortOddsetByKickoff(
+    (tip.candidatesHockey1x2 || []).filter(
+      (c) => !picksHockey1x2.some((p) => p.eventId === c.eventId)
+    )
   );
 
   return (
@@ -5625,11 +5631,22 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
   );
 }
 
+/** Oddset-tips i avsparksordning (tidigast först). */
+function sortOddsetByKickoff<T extends { kickoff: string; score?: number }>(
+  list: T[]
+): T[] {
+  return [...list].sort(
+    (a, b) =>
+      Date.parse(a.kickoff) - Date.parse(b.kickoff) ||
+      (b.score ?? 0) - (a.score ?? 0)
+  );
+}
+
 function OddsetView({ tip }: { tip: OddsetDayTip }) {
-  const picks = tip.selected || [];
-  const picks1x2 = tip.selected1x2 || [];
-  const picksRed = tip.selectedRedCard || [];
-  const picksYellow = tip.selectedYellowCards || [];
+  const picks = sortOddsetByKickoff(tip.selected || []);
+  const picks1x2 = sortOddsetByKickoff(tip.selected1x2 || []);
+  const picksRed = sortOddsetByKickoff(tip.selectedRedCard || []);
+  const picksYellow = sortOddsetByKickoff(tip.selectedYellowCards || []);
   const picksPerDay = tip.picksPerDay ?? 5;
   const picksCards = tip.picksCards ?? 5;
   const tracked = (tip.tracked || []).filter((t) => t.sport !== "hockey");
@@ -5646,11 +5663,25 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
   const learning = tip.learning;
   const missLessons = (learning?.lessons || []).filter((l) => !l.hit).slice(0, 6);
   const hitLessons = (learning?.lessons || []).filter((l) => l.hit).slice(0, 3);
-  const extraOver = (tip.candidates || []).slice(picks.length);
-  const extra1x2 = (tip.candidates1x2 || []).slice(picks1x2.length);
-  const extraRed = (tip.candidatesRedCard || []).slice(picksRed.length);
-  const extraYellow = (tip.candidatesYellowCards || []).slice(
-    picksYellow.length
+  const extraOver = sortOddsetByKickoff(
+    (tip.candidates || []).filter(
+      (c) => !picks.some((p) => p.eventId === c.eventId)
+    )
+  );
+  const extra1x2 = sortOddsetByKickoff(
+    (tip.candidates1x2 || []).filter(
+      (c) => !picks1x2.some((p) => p.eventId === c.eventId)
+    )
+  );
+  const extraRed = sortOddsetByKickoff(
+    (tip.candidatesRedCard || []).filter(
+      (c) => !picksRed.some((p) => p.eventId === c.eventId)
+    )
+  );
+  const extraYellow = sortOddsetByKickoff(
+    (tip.candidatesYellowCards || []).filter(
+      (c) => !picksYellow.some((p) => p.eventId === c.eventId)
+    )
   );
 
   return (
