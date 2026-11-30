@@ -282,19 +282,40 @@ function saveOddsetLocalTips(tips: OddsetTrackedTip[]): void {
   }
 }
 
+/** Kort cache så Resultat-kolumner inte JSON-parsar localStorage varje render. */
+let resultStatsCache: { at: number; store: ResultStatsStore } | null = null;
+const RESULT_STATS_CACHE_MS = 5_000;
+
 function loadResultStats(): ResultStatsStore {
   if (typeof window === "undefined") return emptyResultStats();
+  const now = Date.now();
+  if (
+    resultStatsCache &&
+    now - resultStatsCache.at < RESULT_STATS_CACHE_MS
+  ) {
+    return resultStatsCache.store;
+  }
   try {
     const raw = window.localStorage.getItem(RESULT_STATS_LS_KEY);
-    if (!raw) return emptyResultStats();
+    if (!raw) {
+      const empty = emptyResultStats();
+      resultStatsCache = { at: now, store: empty };
+      return empty;
+    }
     const parsed = JSON.parse(raw) as ResultStatsStore;
-    if (!parsed?.byProduct) return emptyResultStats();
-    return {
+    if (!parsed?.byProduct) {
+      const empty = emptyResultStats();
+      resultStatsCache = { at: now, store: empty };
+      return empty;
+    }
+    const store = {
       updatedAt: parsed.updatedAt || new Date().toISOString(),
       counted: parsed.counted || {},
       countedGames: parsed.countedGames || {},
       byProduct: parsed.byProduct || {},
     };
+    resultStatsCache = { at: now, store };
+    return store;
   } catch {
     return emptyResultStats();
   }
@@ -304,6 +325,7 @@ function saveResultStats(store: ResultStatsStore): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(RESULT_STATS_LS_KEY, JSON.stringify(store));
+    resultStatsCache = { at: Date.now(), store };
   } catch {
     /* private mode */
   }
@@ -1607,10 +1629,12 @@ function MallarHubView() {
       setLoading(true);
       setError(null);
       try {
+        // Första laddning: cache OK. Uppdatera-knappen (reloadToken>0): fresh.
+        const freshQ = reloadToken > 0 ? "&fresh=1" : "";
         const drawFetches = MALLAR_DRAW_PRODUCTS.map(async (meta) => {
           try {
             const res = await fetch(
-              `/api/draws?product=${meta.id}&light=1&fresh=1`,
+              `/api/draws?product=${meta.id}&light=1${freshQ}`,
               { cache: "no-store" }
             );
             const json = (await res.json()) as ApiResponse;
@@ -2778,7 +2802,7 @@ function loadMyRowOutcomes(
     : null;
 }
 
-function saveMyRowState(
+function saveMyRowStateNow(
   product: string,
   drawNumber: number,
   state: MyRowPersisted
@@ -2797,6 +2821,27 @@ function saveMyRowState(
   } catch {
     // private mode / quota
   }
+}
+
+const myRowSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Debouncad sparning – undvik localStorage-spam vid snabba 1X2-klick. */
+function saveMyRowState(
+  product: string,
+  drawNumber: number,
+  state: MyRowPersisted
+): void {
+  if (typeof window === "undefined") return;
+  const key = `${product}:${drawNumber}`;
+  const prev = myRowSaveTimers.get(key);
+  if (prev) clearTimeout(prev);
+  myRowSaveTimers.set(
+    key,
+    setTimeout(() => {
+      myRowSaveTimers.delete(key);
+      saveMyRowStateNow(product, drawNumber, state);
+    }, 280)
+  );
 }
 
 function saveMyRowOutcomes(
@@ -2953,18 +2998,18 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     };
   };
 
-  const [slots, setSlots] = useState<Slot[]>(() => loadBoot().slots);
-  const [locked, setLocked] = useState(() => loadBoot().locked);
+  const [boot] = useState(() => loadBoot());
+  const [slots, setSlots] = useState<Slot[]>(() => boot.slots);
+  const [locked, setLocked] = useState(() => boot.locked);
   const [facitByEvent, setFacitByEvent] = useState<
     Record<number, Outcome | "">
-  >(() => loadBoot().facit);
+  >(() => boot.facit);
   const [payoutOverrideKr, setPayoutOverrideKr] = useState<number | null>(
-    () => loadBoot().payoutOverrideKr
+    () => boot.payoutOverrideKr
   );
-  const [payoutInput, setPayoutInput] = useState(() => {
-    const v = loadBoot().payoutOverrideKr;
-    return v != null ? String(v) : "";
-  });
+  const [payoutInput, setPayoutInput] = useState(() =>
+    boot.payoutOverrideKr != null ? String(boot.payoutOverrideKr) : ""
+  );
   const [showPool, setShowPool] = useState(false);
 
   useEffect(() => {
@@ -3555,20 +3600,20 @@ function MyCouponView({
     };
   };
 
+  const [boot] = useState(() => loadBoot());
   const [byEvent, setByEvent] = useState<Record<number, Outcome[]>>(
-    () => loadBoot().outcomes
+    () => boot.outcomes
   );
-  const [locked, setLocked] = useState(() => loadBoot().locked);
+  const [locked, setLocked] = useState(() => boot.locked);
   const [facitByEvent, setFacitByEvent] = useState<
     Record<number, Outcome | "">
-  >(() => loadBoot().facit);
+  >(() => boot.facit);
   const [payoutOverrideKr, setPayoutOverrideKr] = useState<number | null>(
-    () => loadBoot().payoutOverrideKr
+    () => boot.payoutOverrideKr
   );
-  const [payoutInput, setPayoutInput] = useState(() => {
-    const v = loadBoot().payoutOverrideKr;
-    return v != null ? String(v) : "";
-  });
+  const [payoutInput, setPayoutInput] = useState(() =>
+    boot.payoutOverrideKr != null ? String(boot.payoutOverrideKr) : ""
+  );
 
   useEffect(() => {
     const b = loadBoot();
@@ -6656,7 +6701,7 @@ export default function App() {
           if (j?.code === "kicked") window.location.href = "/login";
         }
       });
-    }, 20_000);
+    }, 45_000);
     return () => window.clearInterval(id);
   }, [authUser]);
 
@@ -6850,20 +6895,26 @@ export default function App() {
     };
   }, [loadProduct]);
 
-  // Oddset: polla resultat + lärdomar automatiskt medan tips väntar på slutsignal
+  // Oddset/Hockey 9: polla avgöranden medan tips väntar på slutsignal
   useEffect(() => {
-    if (product !== "oddset" || !oddset) return;
-    const needsSettle = (oddset.tracked || []).some((t) => {
+    if ((product !== "oddset" && product !== "hockey9") || !oddset) return;
+    const sportFilter =
+      product === "hockey9"
+        ? (t: OddsetTrackedTip) =>
+            t.sport === "hockey" ||
+            (t.market === "1x2" && /hockey/i.test(t.league || ""))
+        : (t: OddsetTrackedTip) => t.sport !== "hockey";
+    const needsSettle = (oddset.tracked || []).filter(sportFilter).some((t) => {
       if (t.outcome === "won" || t.outcome === "lost") return false;
       const kick = Date.parse(t.kickoff);
       return Number.isFinite(kick) && Date.now() >= kick + 5 * 60 * 1000;
     });
     if (!needsSettle) return;
 
-    // Snabbare poll medan matcher pågår så Resultat/Oddset uppdateras
+    // Poll utan fresh=1 (mindre lag); full refresh sker före stopp / manuellt
     const id = setInterval(() => {
-      void loadProduct({ fresh: true, silent: true, resetSelection: false });
-    }, 2 * 60 * 1000);
+      void loadProduct({ fresh: false, silent: true, resetSelection: false });
+    }, 3 * 60 * 1000);
     return () => clearInterval(id);
   }, [product, oddset, loadProduct]);
 
@@ -7032,10 +7083,10 @@ export default function App() {
           ]);
         }
 
-        // Oddset/Hockey: alltid hämta + settla (även utan lokala tips)
+        // Oddset/Hockey: settla utan full fresh-analys (snabbare Resultat)
         try {
           const localOddset = loadOddsetLocalTips();
-          const oddRes = await fetch("/api/oddset?fresh=1", {
+          const oddRes = await fetch("/api/oddset", {
             method: "POST",
             cache: "no-store",
             headers: { "Content-Type": "application/json" },
@@ -7069,6 +7120,7 @@ export default function App() {
           /* ignore */
         }
 
+        // light=1 räcker för Resultat (facit/pick) – undvik tung fullanalys
         const [
           ppRes,
           toppRes,
@@ -7079,11 +7131,15 @@ export default function App() {
           v64Res,
           twinRes,
         ] = await Promise.all([
-          fetch("/api/draws?product=powerplay", { cache: "no-store" }),
-          fetch("/api/draws?product=topptipset", { cache: "no-store" }),
-          fetch("/api/draws?product=stryktipset", { cache: "no-store" }),
-          fetch("/api/draws?product=europatipset", { cache: "no-store" }),
-          fetch("/api/draws?product=maltipset", { cache: "no-store" }),
+          fetch("/api/draws?product=powerplay&light=1", { cache: "no-store" }),
+          fetch("/api/draws?product=topptipset&light=1", { cache: "no-store" }),
+          fetch("/api/draws?product=stryktipset&light=1", {
+            cache: "no-store",
+          }),
+          fetch("/api/draws?product=europatipset&light=1", {
+            cache: "no-store",
+          }),
+          fetch("/api/draws?product=maltipset&light=1", { cache: "no-store" }),
           fetch("/api/v75", { cache: "no-store" }),
           fetch("/api/v64", { cache: "no-store" }),
           fetch("/api/tvilling", { cache: "no-store" }),
