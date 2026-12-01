@@ -290,14 +290,18 @@ export function estimateMaxPayout(args: {
 
   const meetsMin = highKr >= minKr;
   const sharePct = Math.round((TIER_SHARE[product] ?? TIER_SHARE.default!) * 100);
+  const hitLabel =
+    product === "hockey9"
+      ? `${Math.max(args.matches.length, 9)} rätt`
+      : "8 rätt";
   let note: string;
   if (poolOms && netSaleKr != null && highPath.potKr > 0) {
     note = meetsMin
-      ? `Omsättning ${Math.round(netSaleKr).toLocaleString("sv-SE")} kr · pott ${highPath.potKr.toLocaleString("sv-SE")} kr (${sharePct} %) · ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid 8 rätt (~${highPath.estimatedWinningRows.toLocaleString("sv-SE")} vinnarrader).`
+      ? `Omsättning ${Math.round(netSaleKr).toLocaleString("sv-SE")} kr · pott ${highPath.potKr.toLocaleString("sv-SE")} kr (${sharePct} %) · ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid ${hitLabel} (~${highPath.estimatedWinningRows.toLocaleString("sv-SE")} vinnarrader).`
       : `Omsättning ${Math.round(netSaleKr).toLocaleString("sv-SE")} kr · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
   } else if (poolOms) {
     note = meetsMin
-      ? `Pool ${sharePct} % · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid 8 rätt (streckbaserat, saknar aktuell omsättning).`
+      ? `Pool ${sharePct} % · spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr vid ${hitLabel} (streckbaserat, saknar aktuell omsättning).`
       : `Spann ~${lowKr.toLocaleString("sv-SE")}–${highKr.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`;
   } else {
     note = meetsMin
