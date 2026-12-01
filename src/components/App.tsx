@@ -4238,7 +4238,7 @@ function CouponView({
   rowPrice = 1,
 }: {
   system: GeneratedSystem;
-  product: Exclude<ProductKind, "oddset" | "hockey9">;
+  product: Exclude<ProductKind, "oddset">;
   rowPrice?: number;
 }) {
   const isMal = system.kind === "mal" || product === "maltipset";
@@ -5561,7 +5561,10 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
           new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime()
       )
     : sortOddsetByKickoff(tip.selectedHockey1x2 || []);
-  const picksHockey1x2 = filterOpenOddsetTips(orderedPicks, trackedByKey);
+  // Officiell kupong: visa hela raden 1–9 (som Powerplay). Fallback: bara öppna.
+  const picksHockey1x2 = coupon
+    ? orderedPicks
+    : filterOpenOddsetTips(orderedPicks, trackedByKey);
   const settledCount = tracked.filter(
     (x) => x.outcome === "won" || x.outcome === "lost"
   ).length;
@@ -5575,22 +5578,18 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
         minute: "2-digit",
       })
     : null;
+  /** Rak tipprad = ett tecken per match (ej systemets 1X/12). */
   const tipStripPicks =
     bundle?.matches?.length
       ? bundle.matches.map((m) => ({
           key: `m-${m.eventNumber}`,
           num: m.eventNumber,
-          label: m.pick.join("") || "–",
+          label: (m.pick[0] || "–") as string,
         }))
       : picksHockey1x2.map((c, i) => ({
           key: oddsetTrackKey(c),
           num: c.couponEventNumber || i + 1,
-          label: (c.pickCover?.length
-            ? c.pickCover
-            : c.pick1x2
-              ? [c.pick1x2]
-              : []
-          ).join("") || "–",
+          label: (c.pick1x2 || c.pickCover?.[0] || "–") as string,
         }));
 
   return (
@@ -5642,7 +5641,7 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
           </li>
         </ul>
 
-        {tipStripPicks.length > 0 && (
+        {tipStripPicks.length > 0 ? (
           <div className="tip-strip" aria-label="Hockey 9 tipprad">
             <strong>Tipprad</strong>
             <div className="tip-strip-picks">
@@ -5654,6 +5653,11 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
               ))}
             </div>
           </div>
+        ) : (
+          <p className="panel-lead" style={{ marginTop: "0.75rem" }}>
+            Tippraden saknas just nu – ingen 1X2-Tipset-kupong eller öppna
+            matcher.
+          </p>
         )}
       </section>
 
@@ -5661,10 +5665,11 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
         <section className="panel panel-systems">
           <h2>System 48–720 kr · Hockey 9</h2>
           <p className="panel-lead">
-            48 kr är säkerhetssystemet (som Powerplay): gardering där det
-            skakar, enkel bara vid stark odds/folk-konsensus. ~% är uppskattad
-            chans till 9 rätt. Utdelning via omsättning × 80 % / vinnarrader.
-            Radpris {String(bundle?.rowPrice ?? 1).replace(".", ",")} kr.
+            Tippraden ovan är den raka 1/X/2-linjen. Systemen nedan garderar
+            där det skakar (som Powerplay). 48 kr = säkerhetssystem. ~% är
+            uppskattad chans till 9 rätt. Utdelning via omsättning × 80 % /
+            vinnarrader. Radpris{" "}
+            {String(bundle?.rowPrice ?? 1).replace(".", ",")} kr.
           </p>
           <div className="system-switch">
             {systems.map((s, i) => (
@@ -5682,20 +5687,11 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
             ))}
           </div>
           {system && (
-            <>
-              <p className="panel-lead">{system.summary}</p>
-              <div className="tip-strip" aria-label="Systemrad">
-                <strong>Systemrad · {system.costKr} kr</strong>
-                <div className="tip-strip-picks">
-                  {system.picks.map((p) => (
-                    <span key={p.eventNumber} className="tip-strip-pick">
-                      <em>{p.eventNumber}</em>
-                      {p.outcomes.join("")}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </>
+            <CouponView
+              system={system}
+              product="hockey9"
+              rowPrice={bundle?.rowPrice ?? 1}
+            />
           )}
         </section>
       )}

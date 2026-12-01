@@ -168,10 +168,11 @@ export function matchAnalysisFromHockey9(
   const folk = folkFromFixture(fix);
   const home = teamInfo(candidate?.home || fix.home, "home");
   const away = teamInfo(candidate?.away || fix.away, "away");
-  const pick: Outcome[] = candidate?.pickCover?.length
-    ? ([...candidate.pickCover] as Outcome[])
-    : candidate?.pick1x2
-      ? [candidate.pick1x2 as Outcome]
+  // Tipprad = rak enkel (som Powerplay) – systemets garderingar ligger separat
+  const pick: Outcome[] = candidate?.pick1x2
+    ? [candidate.pick1x2 as Outcome]
+    : candidate?.pickCover?.length === 1
+      ? [candidate.pickCover[0] as Outcome]
       : [favouriteFromOdds(odds)];
 
   const fav = favouriteFromOdds(odds);
@@ -259,19 +260,8 @@ export function buildHockey9PoolBundle(args: {
     rowPrice,
   });
 
-  // Synka tipprad med billigaste säkerhetssystem om det finns (som PP 48)
-  const safety = systems.find((s) => s.costKr === 48) || systems[0];
-  if (safety) {
-    for (const p of safety.picks) {
-      const m = matches.find((x) => x.eventNumber === p.eventNumber);
-      if (m && p.outcomes?.length) {
-        m.pick = [...p.outcomes];
-        if (p.cover !== "enkel") {
-          m.pickReason = `${m.pickReason} · system ${safety.costKr} kr: ${p.cover}`;
-        }
-      }
-    }
-  }
+  // Tippraden (matches[].pick) lämnas som enkla 1/X/2 – samma som Powerplay.
+  // Systemets hel/halv-garderingar syns bara under System 48–720 kr.
 
   return {
     roundId: coupon.roundId,

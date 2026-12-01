@@ -2578,7 +2578,7 @@ export async function buildOddsetDayTip(opts?: {
           ...candidatesHockey1x2,
         ],
       });
-      // Synka tipprad mot systemets 1X2 (hel/halv/enkel som PP)
+      // Synka folkstreck/analys – behåll rak tipprad (enkel 1/X/2), ej systemgardering
       if (hockey9Bundle.matches.length) {
         const byNum = new Map(
           hockey9Bundle.matches.map((m) => [m.eventNumber, m])
@@ -2588,11 +2588,11 @@ export async function buildOddsetDayTip(opts?: {
             ? byNum.get(c.couponEventNumber)
             : null;
           if (!m?.pick?.length) return c;
-          const cover = m.pick as Oddset1x2Pick[];
+          const tipPick = (m.pick[0] as Oddset1x2Pick) || c.pick1x2;
           return {
             ...c,
-            pick1x2: cover[0] || c.pick1x2,
-            pickCover: cover,
+            pick1x2: tipPick,
+            pickCover: tipPick ? [tipPick] : c.pickCover,
             poolShare: c.poolShare || {
               one: m.svenskaFolket.one,
               x: m.svenskaFolket.x,
