@@ -7941,11 +7941,9 @@ export default function App() {
                       Öppna tippsajter · konsensus
                     </h2>
                     <p className="panel-lead">
-                      Spikar och varningar från Sverige plus England, övriga
-                      världen och Afrika (t.ex. KickOff, PredictZ, Forebet,
-                      SoccerTips ZA, NigerianMatchday). När minst två källor pekar
-                      samma tecken vägs det in som starkare enkel. Nyckelspelare
-                      borta, tillbaka eller debut → öppet kort och gardering.
+                      {product === "powerplay"
+                        ? "Spikar och varningar från öppna hockeykällor (Hurbra, RekatOchKlart, Expressen, Betii). När minst två källor pekar samma tecken vägs det in som starkare enkel. Nyckelspelare borta, tillbaka eller debut → öppet kort och gardering."
+                        : "Spikar och varningar från Sverige, England, världen, Afrika och Kina (KickOff, PredictZ, Forebet, SoccerTips ZA, TATASOCCER m.fl.). TATASOCCER översätts till svenska och vägs in i tippraden; starka kinesiska spikar kan låsa enkel. När minst två källor pekar samma tecken vägs det in tyngre. Nyckelspelare borta, tillbaka eller debut → öppet kort och gardering."}
                     </p>
                     {(draw.expertTips?.length ?? 0) > 0 && (
                       <ul className="alert-list expert-tips">

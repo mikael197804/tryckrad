@@ -47,6 +47,7 @@ import {
   buildHockey9PoolBundle,
   type Hockey9PoolBundle,
 } from "./hockey9Bundle";
+import { fetchTataSoccerTips } from "./poolTips";
 import {
   fetchActiveHockey9Round,
   poolxFixturesMatch,
@@ -2093,6 +2094,56 @@ function selectHockey9FromCoupon(
   return { picks, estimate, matched };
 }
 
+/** Väger in TATASOCCER (översatt till svenska) i Oddset fotboll-1X2. */
+async function applyTataSoccerToFootball1x2(
+  candidates: OddsetCandidate[]
+): Promise<void> {
+  if (!candidates.length) return;
+  const { tips } = await fetchTataSoccerTips(
+    candidates.map((c, i) => ({
+      eventNumber: i + 1,
+      home: c.home,
+      away: c.away,
+    }))
+  );
+  for (const tip of tips) {
+    const c = candidates[tip.eventNumber - 1];
+    if (!c || c.sport !== "football" || c.market !== "1x2") continue;
+    const starsM = tip.snippet.match(/Förtroende:\s*(\d)\s*\/\s*5/i);
+    const stars = starsM ? Number(starsM[1]) : null;
+    const strong = stars != null && stars >= 4;
+
+    if (tip.kind === "spik") {
+      if (c.pick1x2 === tip.outcome) {
+        c.score += strong ? 12 : 7;
+      } else if (strong && c.score < 74) {
+        c.pick1x2 = tip.outcome;
+        c.odds =
+          tip.outcome === "1"
+            ? c.homeOdds || c.odds
+            : tip.outcome === "2"
+              ? c.awayOdds || c.odds
+              : c.drawOdds || c.odds;
+        c.score += 8;
+      } else {
+        c.score -= 2;
+      }
+      if (strong) {
+        c.pickCover = [tip.outcome];
+      }
+    } else if (tip.kind === "cover") {
+      c.score += 4;
+      c.pickCover =
+        tip.outcome === "1"
+          ? ["1", "X"]
+          : tip.outcome === "2"
+            ? ["X", "2"]
+            : c.pickCover;
+    }
+    c.reason = `${c.reason}. ${tip.snippet}`;
+  }
+}
+
 /**
  * Hockey 9: jakt på 9 rätt först, utdelningsgolv därefter.
  * Byter aldrig bort starka höga-score tips bara för längre odds.
@@ -2467,6 +2518,9 @@ export async function buildOddsetDayTip(opts?: {
       );
     });
   };
+  // TATASOCCER (Kina) vägs in i Oddset fotboll-1X2 innan urval
+  await applyTataSoccerToFootball1x2(candidates1x2).catch(() => undefined);
+
   sortCandidates(candidates);
   sortCandidates(candidates1x2);
   sortCandidates(candidatesRedCard);
@@ -2635,7 +2689,7 @@ export async function buildOddsetDayTip(opts?: {
       "Bara matcher som inte startat ännu (för nya tips).",
       `Pågående tips syns ${ODDSET_TIP_RETENTION_HOURS} h; avgjorda sparas 14 dagar i Resultat med vinst/förlust-statistik.`,
       "Efter slutsignal: Över 1,5 = ≥2 mål; 1X2 = tippad utgång; rött kort = ≥1 rött; antal kort = gula (+röda) över linjen.",
-      "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1.",
+      "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1 + TATASOCCER (Kina, översatt).",
       "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",
       "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
       "Nation/liga styr tänket: NHL ≠ SHL (paritet, kryss, resor, tabell); fotboll PL ≠ Allsvenskan ≠ Serie A (oddsband + tabell).",

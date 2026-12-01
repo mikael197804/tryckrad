@@ -273,8 +273,8 @@ export type DrawBundle = {
   /** Måltipset: de 8 högst rankade matchnumren */
   malTip: number[];
   /**
-   * Spikar/varningar från öppna tippsajter (Hurbra, RekatOchKlart, Expressen …).
-   * Vägs in i scores/system när ≥2 källor pekar samma tecken.
+   * Spikar/varningar från öppna tippsajter (Hurbra, KickOff, TATASOCCER …).
+   * Vägs in i scores/system; TATASOCCER (Kina) kan låsa enkel vid starkt tips.
    */
   expertTips?: ExpertSpikeTip[];
   /** Korta sammanfattningar från öppna tippsajter. */

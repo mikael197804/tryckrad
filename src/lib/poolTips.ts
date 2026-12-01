@@ -974,20 +974,44 @@ function teamNameHits(couponName: string, tataName: string): boolean {
   });
 }
 
+function sidesMatchTata(
+  homeName: string,
+  awayName: string,
+  tataHome: string,
+  tataAway: string
+): boolean {
+  const homeOk = teamNameHits(homeName, tataHome);
+  const awayOk = teamNameHits(awayName, tataAway);
+  if (homeOk && awayOk) return true;
+  // Neutral plan / spegelvänd listing
+  return teamNameHits(homeName, tataAway) && teamNameHits(awayName, tataHome);
+}
+
 function couponMatchesTata(
   match: MatchAnalysis,
   tataHome: string,
   tataAway: string
 ): boolean {
-  const homeOk = teamNameHits(match.home.name, tataHome);
-  const awayOk = teamNameHits(match.away.name, tataAway);
-  if (homeOk && awayOk) return true;
-  // Neutral plan / spegelvänd listing
-  return (
-    teamNameHits(match.home.name, tataAway) &&
-    teamNameHits(match.away.name, tataHome)
-  );
+  return sidesMatchTata(match.home.name, match.away.name, tataHome, tataAway);
 }
+
+/** Enkel fixtur-input så Oddset/pooler kan dela samma kinesiska tippkälla. */
+export type TataFixtureInput = {
+  eventNumber: number;
+  home: string;
+  away: string;
+};
+
+export type TataTipHit = {
+  eventNumber: number;
+  home: string;
+  away: string;
+  outcome: Outcome;
+  kind: "spik" | "cover";
+  snippet: string;
+  title: string;
+  url: string;
+};
 
 function tataStatusTippable(short: string | null | undefined): boolean {
   if (!short) return true;
@@ -1177,11 +1201,15 @@ function buildTataSnippet(opts: {
   return parts.join(". ").slice(0, 220);
 }
 
-async function scrapeTataSoccer(
-  matches: MatchAnalysis[]
-): Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }> {
+/**
+ * Hämtar TATASOCCER-tips mot godtyckliga fixturer (poolkupong eller Oddset).
+ * Översätter 1X2 till svenska och filtrerar bort avslutade matcher.
+ */
+export async function fetchTataSoccerTips(
+  fixtures: TataFixtureInput[]
+): Promise<{ tips: TataTipHit[]; report: ExpertTipSourceReport }> {
   const empty = (note: string, ok = false) => ({
-    mentions: [] as ExpertTipMention[],
+    tips: [] as TataTipHit[],
     report: {
       source: TATA_SOURCE,
       url: TATA_URL,
@@ -1190,6 +1218,10 @@ async function scrapeTataSoccer(
       note,
     },
   });
+
+  if (!fixtures.length) {
+    return empty("Inga fixturer att matcha", true);
+  }
 
   const [statsRes, feedRes] = await Promise.all([
     fetchJson("https://www.tata.best/api/prediction-stats"),
@@ -1221,7 +1253,7 @@ async function scrapeTataSoccer(
       : null;
 
   const candidateIds = new Set<number>();
-  const idToCoupon = new Map<number, MatchAnalysis>();
+  const idToFixture = new Map<number, TataFixtureInput>();
 
   const consider = (row: {
     id?: number | null;
@@ -1229,10 +1261,10 @@ async function scrapeTataSoccer(
     away?: string | null;
   }) => {
     if (!row.id || !row.home || !row.away) return;
-    for (const match of matches) {
-      if (!couponMatchesTata(match, row.home, row.away)) continue;
+    for (const fix of fixtures) {
+      if (!sidesMatchTata(fix.home, fix.away, row.home, row.away)) continue;
       candidateIds.add(row.id);
-      idToCoupon.set(row.id, match);
+      idToFixture.set(row.id, fix);
     }
   };
 
@@ -1251,7 +1283,6 @@ async function scrapeTataSoccer(
     });
   }
 
-  // Berika med matcher som har tippbar status i feeden även utan id-träff ovan
   const tippableFeed = feed.filter((row) =>
     tataStatusTippable(row.fixture?.status?.short)
   );
@@ -1291,23 +1322,20 @@ async function scrapeTataSoccer(
     if (id != null && !byId.has(id)) byId.set(id, row);
   }
 
-  const mentions: ExpertTipMention[] = [];
+  const tips: TataTipHit[] = [];
   let publicFetches = 0;
 
   for (const id of ids) {
-    const match = idToCoupon.get(id);
-    if (!match) continue;
+    const fix = idToFixture.get(id);
+    if (!fix) continue;
     const row = byId.get(id);
-    // Färdiga / okända stubbar tipsar vi inte mot aktuell kupong
     if (!row || !tataStatusTippable(row.fixture?.status?.short)) continue;
 
     let summary = pickTataSummary(row);
     let blurbSv: string | null = null;
 
-    const needsPublic =
-      !summary?.predictedLabel || publicFetches < 6;
+    const needsPublic = !summary?.predictedLabel || publicFetches < 6;
     if (needsPublic && publicFetches < 6) {
-      // Publik kinesisk tipptext → översätt nyckeldelar till svenska
       const pub = await fetchJson(
         `https://www.tata.best/api/public-prediction?matchId=${id}`
       );
@@ -1340,43 +1368,32 @@ async function scrapeTataSoccer(
     }
 
     if (!summary?.predictedLabel) continue;
-
     const mapped = translateTataLabel(summary.predictedLabel);
     if (!mapped.outcome) continue;
 
-    const homeName = row.teams?.home?.name || match.home.name;
-    const awayName = row.teams?.away?.name || match.away.name;
-    const team =
-      mapped.outcome === "2"
-        ? match.away.name
-        : mapped.outcome === "1"
-          ? match.home.name
-          : match.home.name;
-
-    const snippet = buildTataSnippet({
-      labelSv: mapped.labelSv,
-      score: summary.predictedScore,
-      stars: summary.confidenceStars,
-      upset: Boolean(summary.isUpsetAlert),
-      accuracyPct,
-      league: row.league?.name || null,
-      blurbSv,
-    });
-
-    mentions.push({
-      source: TATA_SOURCE,
-      url: `${TATA_URL}#/match/${id}`,
-      title: `TATASOCCER: ${homeName} – ${awayName}`,
-      team,
-      eventNumber: match.eventNumber,
+    const homeName = row.teams?.home?.name || fix.home;
+    const awayName = row.teams?.away?.name || fix.away;
+    tips.push({
+      eventNumber: fix.eventNumber,
+      home: homeName,
+      away: awayName,
       outcome: mapped.outcome,
       kind: mapped.kind,
-      snippet,
+      title: `TATASOCCER: ${homeName} – ${awayName}`,
+      url: `${TATA_URL}#/match/${id}`,
+      snippet: buildTataSnippet({
+        labelSv: mapped.labelSv,
+        score: summary.predictedScore,
+        stars: summary.confidenceStars,
+        upset: Boolean(summary.isUpsetAlert),
+        accuracyPct,
+        league: row.league?.name || null,
+        blurbSv,
+      }),
     });
   }
 
-  // Om allt som matchade var färdigspelat: rapportera källan som OK ändå
-  if (!mentions.length) {
+  if (!tips.length) {
     return empty(
       accuracyPct != null
         ? `TATASOCCER läst (ca ${accuracyPct
@@ -1388,19 +1405,58 @@ async function scrapeTataSoccer(
   }
 
   return {
-    mentions,
+    tips,
     report: {
       source: TATA_SOURCE,
       url: TATA_URL,
       ok: true,
       title: "TATASOCCER",
-      note: `${mentions.length} kinesiska tips översatta till svenska${
+      note: `${tips.length} kinesiska tips översatta till svenska${
         accuracyPct != null
           ? ` · historik ca ${accuracyPct.toFixed(1).replace(".", ",")} % rätt`
           : ""
       }`,
     },
   };
+}
+
+async function scrapeTataSoccer(
+  matches: MatchAnalysis[]
+): Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }> {
+  const { tips, report } = await fetchTataSoccerTips(
+    matches.map((m) => ({
+      eventNumber: m.eventNumber,
+      home: m.home.name,
+      away: m.away.name,
+    }))
+  );
+  const mentions: ExpertTipMention[] = tips.map((t) => {
+    const match = matches.find((m) => m.eventNumber === t.eventNumber);
+    const team =
+      t.outcome === "2"
+        ? match?.away.name || t.away
+        : match?.home.name || t.home;
+    return {
+      source: TATA_SOURCE,
+      url: t.url,
+      title: t.title,
+      team,
+      eventNumber: t.eventNumber,
+      outcome: t.outcome,
+      kind: t.kind,
+      snippet: t.snippet,
+    };
+  });
+  return { mentions, report };
+}
+
+function isTataSource(name: string): boolean {
+  return /tatasoccer|\(kina\)/i.test(name);
+}
+
+function tataConfidenceStars(note: string): number | null {
+  const m = note.match(/Förtroende:\s*(\d)\s*\/\s*5/i);
+  return m ? Number(m[1]) : null;
 }
 
 async function scrapeInternationalSource(
@@ -1521,7 +1577,12 @@ function buildConsensus(
 ): ExpertSpikeConsensus[] {
   const byEvent = new Map<
     number,
-    { outcome: Outcome; sources: Set<string>; kinds: Set<string> }
+    {
+      outcome: Outcome;
+      sources: Set<string>;
+      kinds: Set<string>;
+      note: string | null;
+    }
   >();
 
   for (const m of mentions) {
@@ -1533,12 +1594,15 @@ function buildConsensus(
       outcome: m.outcome,
       sources: new Set<string>(),
       kinds: new Set<string>(),
+      note: null as string | null,
     };
     // Om flera outcomes: behåll det med flest källor (räknas efter)
     if (cur.sources.size === 0) cur.outcome = m.outcome;
     if (cur.outcome === m.outcome) {
       cur.sources.add(m.source);
       cur.kinds.add(m.kind);
+      // Behåll TATASOCCER-snutt (förtroende/historik) i formelnoten
+      if (isTataSource(m.source) && m.snippet) cur.note = m.snippet;
       byEvent.set(m.eventNumber, cur);
     } else {
       // rival outcome – bara byt om fler källor samlas senare
@@ -1555,10 +1619,20 @@ function buildConsensus(
           .map((x) => x.source)
       );
       if (altSources.size > cur.sources.size) {
+        const tataSnippet =
+          mentions.find(
+            (x) =>
+              x.eventNumber === m.eventNumber &&
+              x.outcome === m.outcome &&
+              x.kind === "spik" &&
+              isTataSource(x.source) &&
+              x.snippet
+          )?.snippet ?? null;
         byEvent.set(m.eventNumber, {
           outcome: m.outcome,
           sources: altSources,
           kinds: new Set(["spik"]),
+          note: tataSnippet,
         });
       }
     }
@@ -1594,9 +1668,44 @@ function buildConsensus(
       voteCount: useSources.length,
       kind: "spik",
       note:
-        useSources.length >= 2
+        data.note ||
+        (useSources.length >= 2
           ? `Expertkonsensus ${data.outcome} (${useSources.join(", ")})`
-          : `Öppen tippsajt: ${useSources[0]} → ${data.outcome}`,
+          : `Öppen tippsajt: ${useSources[0]} → ${data.outcome}`),
+    });
+  }
+
+  // Cover (t.ex. TATASOCCER 1X/X2) när ingen torrspik finns
+  const covers = new Map<
+    number,
+    { outcome: Outcome; sources: Set<string>; note: string }
+  >();
+  for (const m of mentions) {
+    if (m.kind !== "cover" || m.eventNumber == null || !m.outcome) continue;
+    if (byEvent.has(m.eventNumber)) continue;
+    const cur = covers.get(m.eventNumber) ?? {
+      outcome: m.outcome,
+      sources: new Set<string>(),
+      note: m.snippet,
+    };
+    cur.sources.add(m.source);
+    if (isTataSource(m.source) && m.snippet) cur.note = m.snippet;
+    covers.set(m.eventNumber, cur);
+  }
+  for (const [eventNumber, data] of covers) {
+    const match = matches.find((m) => m.eventNumber === eventNumber);
+    if (!match) continue;
+    const sources = [...data.sources];
+    out.push({
+      eventNumber,
+      description: match.description,
+      outcome: data.outcome,
+      sources,
+      voteCount: sources.length,
+      kind: "cover",
+      note:
+        data.note ||
+        `Gardering ${data.outcome === "1" ? "1X" : data.outcome === "2" ? "X2" : data.outcome} (${sources.join(", ")})`,
     });
   }
 
@@ -1610,6 +1719,7 @@ function buildConsensus(
   }
   for (const [eventNumber, sources] of fades) {
     if (byEvent.has(eventNumber)) continue; // redan spik
+    if (covers.has(eventNumber)) continue;
     const match = matches.find((m) => m.eventNumber === eventNumber);
     if (!match) continue;
     out.push({
@@ -1698,16 +1808,24 @@ export function applyExpertTipsToMatches(
   const openEvents = new Set(
     consensus.filter((c) => c.kind === "open").map((c) => c.eventNumber)
   );
-  // Lås högst de 3 starkaste spikarna (flest källor) – aldrig på öppna kort
+  // Lås högst de 3 starkaste spikarna – flera källor, eller TATASOCCER-spik
   const lockable = new Set(
     consensus
-      .filter(
-        (c) =>
-          c.kind === "spik" &&
-          c.voteCount >= 2 &&
-          !openEvents.has(c.eventNumber)
-      )
-      .sort((a, b) => b.voteCount - a.voteCount)
+      .filter((c) => {
+        if (c.kind !== "spik" || openEvents.has(c.eventNumber)) return false;
+        if (c.voteCount >= 2) return true;
+        // Kinesisk guru vägs in i tippraden även som ensam källa
+        return c.sources.some(isTataSource);
+      })
+      .sort((a, b) => {
+        const aTata = a.sources.some(isTataSource) ? 1 : 0;
+        const bTata = b.sources.some(isTataSource) ? 1 : 0;
+        const aStars = tataConfidenceStars(a.note) ?? 0;
+        const bStars = tataConfidenceStars(b.note) ?? 0;
+        return (
+          b.voteCount - a.voteCount || bStars - aStars || bTata - aTata
+        );
+      })
       .slice(0, 3)
       .map((c) => c.eventNumber)
   );
@@ -1720,8 +1838,19 @@ export function applyExpertTipsToMatches(
 
     let { score1, scoreX, score2 } = m;
     let tipOpenMatch: MatchAnalysis["tipOpenMatch"] = m.tipOpenMatch ?? null;
+    const tata = tip.sources.some(isTataSource);
+    const stars = tataConfidenceStars(tip.note);
+    const strongTata = tata && stars != null && stars >= 4;
     const boost =
-      tip.kind === "spik" ? (tip.voteCount >= 2 ? 0.12 : 0.05) : 0;
+      tip.kind === "spik"
+        ? tip.voteCount >= 2
+          ? 0.12
+          : strongTata
+            ? 0.11
+            : tata
+              ? 0.08
+              : 0.05
+        : 0;
     if (tip.kind === "open") {
       // Platta ut – matchen kan gå hur som helst
       score1 = score1 * 0.4 + 1 / 3;
@@ -1734,7 +1863,7 @@ export function applyExpertTipsToMatches(
         openReason: tip.openReason ?? null,
       };
       alerts.push(`Match ${m.eventNumber}: ${tip.note} – garderas`);
-    } else     if (tip.kind === "spik") {
+    } else if (tip.kind === "spik") {
       // Kvalövertag/spikkonsensus: starkare boost när flera källor eniga
       const spikBoost =
         tip.voteCount >= 2
@@ -1747,6 +1876,20 @@ export function applyExpertTipsToMatches(
       if (tip.outcome === "2") score2 += spikBoost;
       alerts.push(
         `Match ${m.eventNumber}: ${tip.note} – vägs in som starkare enkel`
+      );
+    } else if (tip.kind === "cover") {
+      // 1X / X2 från t.ex. TATASOCCER – halv gardering i formeln
+      if (tip.outcome === "1") {
+        score1 += tata ? 0.08 : 0.05;
+        scoreX += tata ? 0.05 : 0.03;
+      } else if (tip.outcome === "2") {
+        score2 += tata ? 0.08 : 0.05;
+        scoreX += tata ? 0.05 : 0.03;
+      } else {
+        scoreX += 0.05;
+      }
+      alerts.push(
+        `Match ${m.eventNumber}: ${tip.note} – vägs in som gardering`
       );
     } else if (tip.kind === "fade") {
       scoreX += 0.05;
@@ -1767,6 +1910,14 @@ export function applyExpertTipsToMatches(
       pickReason = `${tip.note}. ${m.pickReason}`;
     } else if (tip.kind === "spik" && lockable.has(m.eventNumber)) {
       pick = [tip.outcome];
+      pickReason = `${tip.note}. ${m.pickReason}`;
+    } else if (tip.kind === "cover") {
+      pick =
+        tip.outcome === "1"
+          ? ["1", "X"]
+          : tip.outcome === "2"
+            ? ["X", "2"]
+            : ["1", "X", "2"];
       pickReason = `${tip.note}. ${m.pickReason}`;
     } else {
       pickReason = `${tip.note}. ${m.pickReason}`;
@@ -1831,7 +1982,7 @@ export async function fetchPoolExpertTips(
       )
     );
   } else {
-    // Fotbollspooler – Sverige + England + världen + Afrika
+    // Fotbollspooler – Sverige + England + världen + Afrika + Kina (TATASOCCER)
     jobs.push(
       scrapeFirstOk(
         topptipsetUrls(d).filter((u) => u.includes("rekatochklart")),
