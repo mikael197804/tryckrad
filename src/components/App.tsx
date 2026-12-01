@@ -37,7 +37,6 @@ import {
 } from "../lib/resultStats";
 import {
   coverFromOutcomes,
-  estimateHockey9PayoutRange,
   estimatePayoutForFixedOutcomes,
   estimatePayoutRange,
   estimatePayoutRangeWithFixed,
@@ -191,32 +190,59 @@ function isHockeyTipOngoingForMall(
   tip: OddsetDayTip,
   now = Date.now()
 ): boolean {
-  const picks = tip.selectedHockey1x2 || [];
-  if (picks.length < 8) return false;
-  const trackedById = new Map<number, OddsetTrackedTip>();
-  for (const t of tip.tracked || []) {
-    if (t.market === "1x2" || t.sport === "hockey") {
-      trackedById.set(t.eventId, t);
-    }
-  }
+  const matches = tip.hockey9Bundle?.matches || [];
+  const coupon = tip.hockey9Coupon;
+  if (matches.length < 7 && !coupon) return false;
+
+  const trackedByNum = hockey9TrackedByEventNumber(tip);
   let started = 0;
   let finished = 0;
-  for (const c of picks) {
-    const tr = trackedById.get(c.eventId);
-    const eff = effectiveOddsetOutcome(tr, c.kickoff);
-    if (eff === "won" || eff === "lost") {
-      started += 1;
+  let firstKick = Number.POSITIVE_INFINITY;
+  const rows = matches.length
+    ? matches
+    : (coupon?.fixtures || []).map((f) => ({
+        eventNumber: f.eventNumber,
+        matchStart: f.kickoff,
+        facit: null as MatchAnalysis["facit"],
+      }));
+
+  for (const m of rows) {
+    const start = Date.parse(m.matchStart);
+    if (Number.isFinite(start) && start < firstKick) firstKick = start;
+    if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
       finished += 1;
-      continue;
-    }
-    if (eff === "live") {
       started += 1;
       continue;
     }
-    const kick = Date.parse(c.kickoff);
-    if (Number.isFinite(kick) && kick <= now) started += 1;
+    if (m.facit?.status === "live") {
+      started += 1;
+      continue;
+    }
+    const off = hockeyTrackedOutcome1x2(trackedByNum.get(m.eventNumber));
+    if (off.finished) {
+      finished += 1;
+      started += 1;
+      continue;
+    }
+    if (off.live) {
+      started += 1;
+      continue;
+    }
+    if (Number.isFinite(start) && start <= now) started += 1;
   }
-  return started > 0 && finished < picks.length;
+  if (rows.length && finished >= rows.length) return false;
+
+  const openTo = coupon?.openTo ? Date.parse(coupon.openTo) : NaN;
+  const today = stockholmDayKey(now);
+  const closeDay = Number.isFinite(openTo) ? stockholmDayKey(openTo) : null;
+  const kickDay = Number.isFinite(firstKick)
+    ? stockholmDayKey(firstKick)
+    : null;
+
+  if (Number.isFinite(openTo) && openTo <= now) return true;
+  if (started > 0) return true;
+  if (closeDay === today || kickDay === today) return true;
+  return false;
 }
 
 const ODDSET_LS_KEY = "mikaels-oddset-tips-8h";
@@ -1590,29 +1616,62 @@ function countDrawProgress(draw: DrawBundle, now = Date.now()) {
 }
 
 function countHockeyProgress(tip: OddsetDayTip, now = Date.now()) {
-  const picks = tip.selectedHockey1x2 || [];
-  const trackedById = new Map<number, OddsetTrackedTip>();
-  for (const t of tip.tracked || []) {
-    if (t.market === "1x2" || t.sport === "hockey") {
-      trackedById.set(t.eventId, t);
-    }
-  }
+  const matches = tip.hockey9Bundle?.matches || [];
+  const trackedByNum = hockey9TrackedByEventNumber(tip);
   let started = 0;
   let finished = 0;
-  for (const c of picks) {
-    const tr = trackedById.get(c.eventId);
-    const eff = effectiveOddsetOutcome(tr, c.kickoff);
-    if (eff === "won" || eff === "lost") {
+  for (const m of matches) {
+    if (m.facit?.status === "ft" || m.facit?.status === "lottery") {
       started += 1;
       finished += 1;
-    } else if (eff === "live") {
+      continue;
+    }
+    if (m.facit?.status === "live") {
+      started += 1;
+      continue;
+    }
+    const off = hockeyTrackedOutcome1x2(trackedByNum.get(m.eventNumber));
+    if (off.finished) {
+      started += 1;
+      finished += 1;
+    } else if (off.live) {
       started += 1;
     } else {
-      const kick = Date.parse(c.kickoff);
+      const kick = Date.parse(m.matchStart);
       if (Number.isFinite(kick) && kick <= now) started += 1;
     }
   }
-  return { started, finished, total: picks.length };
+  return {
+    started,
+    finished,
+    total: matches.length || tip.hockey9Coupon?.fixtures.length || 0,
+  };
+}
+
+/** Oddset-tracking endast för facit/live – inte för tipp/odds. */
+function hockey9TrackedByEventNumber(
+  tip: OddsetDayTip
+): Map<number, OddsetTrackedTip> {
+  const byEventId = new Map<number, OddsetTrackedTip>();
+  for (const t of tip.tracked || []) {
+    if (t.market === "1x2" || t.sport === "hockey") {
+      const prev = byEventId.get(t.eventId);
+      if (!prev || outcomeRank(t.outcome) >= outcomeRank(prev.outcome)) {
+        byEventId.set(t.eventId, t);
+      }
+    }
+  }
+  const map = new Map<number, OddsetTrackedTip>();
+  for (const c of [
+    ...(tip.selectedHockey1x2 || []),
+    ...(tip.candidatesHockey1x2 || []),
+  ]) {
+    const num = c.couponEventNumber;
+    if (!num || map.has(num)) continue;
+    const tr = byEventId.get(c.eventId);
+    if (tr) map.set(num, tr);
+  }
+  return map;
 }
 
 function MallarHubView() {
@@ -1705,11 +1764,21 @@ function MallarHubView() {
         }
         if (oddsetTip && isHockeyTipOngoingForMall(oddsetTip, now)) {
           const prog = countHockeyProgress(oddsetTip, now);
+          const roundId =
+            oddsetTip.hockey9Coupon?.roundId ||
+            oddsetTip.hockey9Bundle?.roundId;
+          const pot = oddsetTip.hockey9Coupon?.estimatedJackpotKr;
+          const potNote =
+            pot != null
+              ? ` · pott ${Math.round(pot).toLocaleString("sv-SE")} kr`
+              : "";
           next.push({
             kind: "hockey9",
-            key: `hockey9:${oddsetTip.playDate || "today"}`,
-            label: `Hockey 9 · ${oddsetTip.playDateLabel || oddsetTip.playDate}`,
-            need: "8/9",
+            key: `hockey9:${roundId || oddsetTip.playDate || "today"}`,
+            label: `Hockey 9 · 1X2-Tipset${
+              roundId ? ` #${roundId}` : ""
+            }${potNote}`,
+            need: "9/9",
             tip: oddsetTip,
             ...prog,
           });
@@ -2875,16 +2944,6 @@ function seedMyRowFromMatches(
   return out;
 }
 
-function hockeyCandidateOdds(
-  c: OddsetCandidate
-): Partial<Record<Outcome, number | null | undefined>> {
-  return {
-    "1": c.homeOdds ?? (c.pick1x2 === "1" ? c.odds : null),
-    X: c.drawOdds ?? (c.pick1x2 === "X" ? c.odds : null),
-    "2": c.awayOdds ?? (c.pick1x2 === "2" ? c.odds : null),
-  };
-}
-
 function hockeyTrackedOutcome1x2(
   t: OddsetTrackedTip | undefined
 ): { outcome: Outcome | null; finished: boolean; live: boolean; label: string } {
@@ -2929,107 +2988,41 @@ function hockeyTrackedOutcome1x2(
 }
 
 function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
-  const orderHockey = (list: OddsetCandidate[]) => {
-    if (tip.hockey9Coupon) {
-      return [...list].sort(
-        (a, b) =>
-          (a.couponEventNumber || 999) - (b.couponEventNumber || 999) ||
-          new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime()
-      );
-    }
-    return sortOddsetByKickoff(list);
-  };
-  const pool = useMemo(() => {
-    const byId = new Map<number, OddsetCandidate>();
-    for (const c of [
-      ...(tip.selectedHockey1x2 || []),
-      ...(tip.candidatesHockey1x2 || []),
-    ]) {
-      if (!byId.has(c.eventId)) byId.set(c.eventId, c);
-    }
-    return orderHockey([...byId.values()]);
-  }, [tip.selectedHockey1x2, tip.candidatesHockey1x2, tip.hockey9Coupon]);
-
-  const playDate = tip.playDate || tip.playDateLabel || "hockey9";
+  /**
+   * Rättningsmall för officiell 1X2-Tipset Hockey 9-kupong.
+   * Fast 9 matcher + radfördelning/omsättning från PoolX – inte Oddset-pool
+   * och inte Powerplay/Topptipset-statistik.
+   */
+  const coupon = tip.hockey9Coupon;
+  const bundle = tip.hockey9Bundle;
+  const matches = bundle?.matches || [];
   const drawKey = Number(
-    tip.hockey9Coupon?.roundId ||
-      tip.hockey9Bundle?.roundId ||
-      String(playDate).replace(/\D/g, "") ||
-      0
+    coupon?.roundId || bundle?.roundId || 0
   );
-  const limit = tip.picksHockey1x2 ?? 9;
-
-  type Slot = { eventId: number; outcomes: Outcome[] };
-
-  const trackedByEvent = useMemo(() => {
-    const m = new Map<number, OddsetTrackedTip>();
-    for (const t of tip.tracked || []) {
-      if (t.sport === "hockey" || t.market === "1x2") {
-        // Senaste track per event
-        const prev = m.get(t.eventId);
-        if (!prev || outcomeRank(t.outcome) >= outcomeRank(prev.outcome)) {
-          m.set(t.eventId, t);
-        }
-      }
-    }
-    return m;
-  }, [tip.tracked]);
+  const rowPrice = bundle?.rowPrice ?? coupon?.stakePerRowKr ?? 1;
+  const netSale =
+    bundle?.netSale ??
+    (coupon?.turnoverKr != null ? String(Math.round(coupon.turnoverKr)) : null);
+  const seedSystem =
+    bundle?.systems?.find((s) => s.costKr === 48) || bundle?.systems?.[0] || null;
+  const trackedByNum = useMemo(
+    () => hockey9TrackedByEventNumber(tip),
+    [tip.tracked, tip.selectedHockey1x2, tip.candidatesHockey1x2]
+  );
 
   const loadBoot = () => {
     const saved = loadMyRowState("hockey9", drawKey);
-    const safety =
-      tip.hockey9Bundle?.systems?.find((s) => s.costKr === 48) ||
-      tip.hockey9Bundle?.systems?.[0];
-    const fromSystem =
-      safety && tip.hockey9Bundle?.matches?.length
-        ? orderHockey(tip.selectedHockey1x2 || [])
-            .slice(0, limit)
-            .map((c) => {
-              const num = c.couponEventNumber;
-              const sp = safety.picks.find((p) => p.eventNumber === num);
-              return {
-                eventId: c.eventId,
-                outcomes: (sp?.outcomes?.length
-                  ? [...sp.outcomes]
-                  : c.pickCover?.length
-                    ? [...c.pickCover]
-                    : c.pick1x2
-                      ? [c.pick1x2 as Outcome]
-                      : (["1"] as Outcome[])) as Outcome[],
-              };
-            })
-        : null;
-    const fromTip =
-      fromSystem ||
-      orderHockey(tip.selectedHockey1x2 || [])
-        .slice(0, limit)
-        .map((c) => ({
-          eventId: c.eventId,
-          outcomes: (c.pickCover?.length
-            ? [...c.pickCover]
-            : c.pick1x2
-              ? [c.pick1x2 as Outcome]
-              : (["1"] as Outcome[])) as Outcome[],
-        }));
-    let slots: Slot[] = fromTip;
-    if (saved?.outcomes && fromTip.length) {
-      slots = fromTip.map((s) => ({
-        eventId: s.eventId,
-        outcomes: saved.outcomes[s.eventId]?.length
-          ? [...saved.outcomes[s.eventId]!]
-          : s.outcomes,
-      }));
-    } else if (saved?.outcomes && Object.keys(saved.outcomes).length) {
-      slots = Object.entries(saved.outcomes)
-        .map(([id, outcomes]) => ({
-          eventId: Number(id),
-          outcomes: [...outcomes],
-        }))
-        .filter((s) => Number.isFinite(s.eventId) && s.outcomes.length)
-        .slice(0, limit);
+    const seeded = seedMyRowFromMatches(matches, seedSystem);
+    const outcomes: Record<number, Outcome[]> = {};
+    for (const m of matches) {
+      outcomes[m.eventNumber] = saved?.outcomes[m.eventNumber]?.length
+        ? [...saved.outcomes[m.eventNumber]!]
+        : seeded[m.eventNumber]?.length
+          ? [...seeded[m.eventNumber]!]
+          : ((m.pick?.length ? m.pick : ["1"]) as Outcome[]);
     }
     return {
-      slots,
+      outcomes,
       locked: saved?.locked ?? false,
       facit: { ...(saved?.facit || {}) } as Record<number, Outcome | "">,
       payoutOverrideKr: saved?.payoutOverrideKr ?? null,
@@ -3037,7 +3030,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
   };
 
   const [boot] = useState(() => loadBoot());
-  const [slots, setSlots] = useState<Slot[]>(() => boot.slots);
+  const [byEvent, setByEvent] = useState<Record<number, Outcome[]>>(
+    () => boot.outcomes
+  );
   const [locked, setLocked] = useState(() => boot.locked);
   const [facitByEvent, setFacitByEvent] = useState<
     Record<number, Outcome | "">
@@ -3048,73 +3043,87 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
   const [payoutInput, setPayoutInput] = useState(() =>
     boot.payoutOverrideKr != null ? String(boot.payoutOverrideKr) : ""
   );
-  const [showPool, setShowPool] = useState(false);
 
   useEffect(() => {
     const b = loadBoot();
-    setSlots(b.slots);
+    setByEvent(b.outcomes);
     setLocked(b.locked);
     setFacitByEvent(b.facit);
     setPayoutOverrideKr(b.payoutOverrideKr);
     setPayoutInput(b.payoutOverrideKr != null ? String(b.payoutOverrideKr) : "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset when tip day changes
-  }, [playDate, tip.generatedAt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on kupongbyte
+  }, [drawKey, tip.generatedAt, matches.length]);
 
   useEffect(() => {
-    const byEvent: Record<number, Outcome[]> = {};
-    for (const s of slots) byEvent[s.eventId] = s.outcomes;
+    if (!drawKey || !matches.length) return;
     saveMyRowState("hockey9", drawKey, {
       outcomes: byEvent,
       locked,
       facit: facitByEvent,
       payoutOverrideKr,
     });
-  }, [slots, playDate, drawKey, locked, facitByEvent, payoutOverrideKr]);
+  }, [drawKey, matches.length, byEvent, locked, facitByEvent, payoutOverrideKr]);
 
-  const byId = useMemo(() => {
-    const m = new Map<number, OddsetCandidate>();
-    for (const c of pool) m.set(c.eventId, c);
-    return m;
-  }, [pool]);
+  const picks: SystemPick[] = useMemo(
+    () =>
+      matches.map((m) => {
+        const outcomes = byEvent[m.eventNumber]?.length
+          ? byEvent[m.eventNumber]!
+          : (["1"] as Outcome[]);
+        const cover = coverFromOutcomes(outcomes);
+        return {
+          eventNumber: m.eventNumber,
+          description: m.description,
+          outcomes,
+          cover,
+          reason:
+            cover === "hel"
+              ? "helgardering (din rad)"
+              : cover === "halv"
+                ? `halv ${outcomes.join("")} (din rad)`
+                : `enkel ${outcomes[0]} (din rad)`,
+        };
+      }),
+    [matches, byEvent]
+  );
 
-  const payout = useMemo(() => {
-    const legs = slots.map((s) => {
-      const c = byId.get(s.eventId);
-      return {
-        outcomes: s.outcomes,
-        oddsByOutcome: c ? hockeyCandidateOdds(c) : {},
-      };
-    });
-    return estimateHockey9PayoutRange({ legs, unitStakeKr: 100 });
-  }, [slots, byId]);
+  const rows = systemRowCount(picks);
+  const costKr = Math.round(rows * rowPrice * 100) / 100;
 
   const resolveFacit = (
-    eventId: number
+    m: MatchAnalysis
   ): {
     outcome: Outcome | null;
     source: "ft" | "user" | "live" | "none";
     label: string;
     finished: boolean;
   } => {
-    const tracked = trackedByEvent.get(eventId);
-    const off = hockeyTrackedOutcome1x2(tracked);
-    if (off.finished && off.outcome) {
+    if (m.facit?.status === "ft" && m.facit.outcome) {
       return {
-        outcome: off.outcome,
+        outcome: m.facit.outcome,
         source: "ft",
-        label: off.label,
+        label: `FT ${m.facit.homeGoals}–${m.facit.awayGoals}`,
         finished: true,
       };
     }
-    if (off.finished) {
+    const tracked = hockeyTrackedOutcome1x2(trackedByNum.get(m.eventNumber));
+    if (tracked.finished && tracked.outcome) {
+      return {
+        outcome: tracked.outcome,
+        source: "ft",
+        label: tracked.label,
+        finished: true,
+      };
+    }
+    if (tracked.finished) {
       return {
         outcome: null,
         source: "ft",
-        label: off.label,
+        label: tracked.label,
         finished: true,
       };
     }
-    const user = facitByEvent[eventId];
+    const user = facitByEvent[m.eventNumber];
     if (user === "1" || user === "X" || user === "2") {
       return {
         outcome: user,
@@ -3123,11 +3132,19 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         finished: false,
       };
     }
-    if (off.live) {
+    if (m.facit?.status === "live" && m.facit.outcome) {
       return {
-        outcome: off.outcome,
+        outcome: m.facit.outcome,
         source: "live",
-        label: off.label,
+        label: `Live ${m.facit.homeGoals}–${m.facit.awayGoals}`,
+        finished: false,
+      };
+    }
+    if (tracked.live) {
+      return {
+        outcome: tracked.outcome,
+        source: "live",
+        label: tracked.label,
         finished: false,
       };
     }
@@ -3139,42 +3156,74 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     };
   };
 
-  /** 100 kr × oddsprodukt för FT + simulerade 1X2 (+ tipp som provisorium). */
-  const pathPayoutKr = useMemo(() => {
-    let productOdds = 1;
-    let used = 0;
-    for (const s of slots) {
-      const c = byId.get(s.eventId);
-      const oddsMap = c ? hockeyCandidateOdds(c) : {};
-      const resolved = resolveFacit(s.eventId);
-      const o =
-        resolved.outcome ||
-        (s.outcomes.length ? s.outcomes[0] : null);
-      if (!o) continue;
-      const od = oddsMap[o];
-      if (od != null && od > 1) {
-        productOdds *= od;
-        used += 1;
+  const pathOutcomes = useMemo(() => {
+    const out: Record<number, Outcome> = {};
+    for (const m of matches) {
+      const resolved = resolveFacit(m);
+      if (resolved.outcome) {
+        out[m.eventNumber] = resolved.outcome;
+        continue;
+      }
+      const tipPick = byEvent[m.eventNumber];
+      out[m.eventNumber] = tipPick?.[0] || "1";
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matches, byEvent, facitByEvent, trackedByNum]);
+
+  const pathPayout = useMemo(
+    () =>
+      estimatePayoutForFixedOutcomes({
+        product: "hockey9",
+        matches,
+        outcomesByEvent: pathOutcomes,
+        netSale,
+        rowPrice,
+      }),
+    [matches, netSale, rowPrice, pathOutcomes]
+  );
+
+  const payoutSpan = useMemo(() => {
+    const fixedByEvent: Record<number, Outcome | ""> = {};
+    for (const m of matches) {
+      const resolved = resolveFacit(m);
+      if (resolved.source === "ft" && resolved.outcome) {
+        fixedByEvent[m.eventNumber] = resolved.outcome;
+        continue;
+      }
+      if (locked) {
+        const user = facitByEvent[m.eventNumber];
+        if (user === "1" || user === "X" || user === "2") {
+          fixedByEvent[m.eventNumber] = user;
+        }
       }
     }
-    if (!used) return payout.estimatedKr || payout.highKr || 0;
-    return Math.round(100 * productOdds);
+    return estimatePayoutRangeWithFixed({
+      product: "hockey9",
+      matches,
+      tipPicks: picks,
+      fixedByEvent,
+      netSale,
+      rowPrice,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slots, byId, facitByEvent, trackedByEvent, payout.estimatedKr, payout.highKr]);
+  }, [matches, picks, locked, facitByEvent, trackedByNum, netSale, rowPrice]);
 
   const realisticPayoutKr = locked
-    ? pathPayoutKr
-    : payout.estimatedKr || payout.highKr;
+    ? pathPayout.estimatedKr || pathPayout.folkBasedKr || pathPayout.highKr
+    : payoutSpan.estimatedKr || payoutSpan.folkBasedKr || payoutSpan.highKr;
   const effectivePayoutKr = payoutOverrideKr ?? realisticPayoutKr;
+  const spanLowKr = Math.min(payoutSpan.lowKr, payoutSpan.highKr);
+  const spanHighKr = Math.max(payoutSpan.lowKr, payoutSpan.highKr);
 
   const correction = useMemo(() => {
     let won = 0;
     let lost = 0;
     let live = 0;
     let pending = 0;
-    for (const s of slots) {
-      const tipOut = s.outcomes;
-      const { outcome, source } = resolveFacit(s.eventId);
+    for (const m of matches) {
+      const tipOut = byEvent[m.eventNumber] || [];
+      const { outcome, source } = resolveFacit(m);
       if (source === "live") {
         live += 1;
         continue;
@@ -3186,8 +3235,8 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
       if (tipOut.includes(outcome)) won += 1;
       else lost += 1;
     }
-    const total = slots.length;
-    const winNeed = systemWinThreshold("hockey_1x2", Math.max(total, limit));
+    const total = matches.length;
+    const winNeed = total; // 9 rätt = 1X2-Tipset-pott
     const stillPossible =
       total > 0 &&
       won + pending + live >= winNeed &&
@@ -3196,11 +3245,6 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     const systemWon = systemDone && won >= winNeed;
     const systemLost =
       total > 0 && (!stillPossible || (systemDone && won < winNeed));
-    const currentWinKr = systemWon
-      ? effectivePayoutKr
-      : systemLost
-        ? 0
-        : null;
     return {
       won,
       lost,
@@ -3211,118 +3255,138 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
       stillPossible,
       systemWon,
       systemLost,
-      currentWinKr,
+      currentWinKr: systemWon ? effectivePayoutKr : systemLost ? 0 : null,
       potentialKr: stillPossible ? effectivePayoutKr : 0,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slots, facitByEvent, trackedByEvent, effectivePayoutKr, limit]);
+  }, [matches, byEvent, facitByEvent, trackedByNum, effectivePayoutKr]);
 
-  const onMarkClick = (eventId: number, outcome: Outcome) => {
+  const onMarkClick = (eventNumber: number, outcome: Outcome) => {
+    const match = matches.find((m) => m.eventNumber === eventNumber);
+    if (!match) return;
     if (locked) {
-      const resolved = resolveFacit(eventId);
-      if (resolved.finished) return;
+      if (resolveFacit(match).finished) return;
       setFacitByEvent((prev) => {
-        const cur = prev[eventId] || "";
-        if (cur === outcome) return { ...prev, [eventId]: "" };
-        return { ...prev, [eventId]: outcome };
+        const cur = prev[eventNumber] || "";
+        if (cur === outcome) return { ...prev, [eventNumber]: "" };
+        return { ...prev, [eventNumber]: outcome };
       });
       return;
     }
-    setSlots((prev) =>
-      prev.map((s) => {
-        if (s.eventId !== eventId) return s;
-        const has = s.outcomes.includes(outcome);
-        let next: Outcome[];
-        if (has) {
-          next = s.outcomes.filter((o) => o !== outcome);
-          if (!next.length) next = [outcome];
-        } else {
-          next = (["1", "X", "2"] as Outcome[]).filter(
-            (o) => o === outcome || s.outcomes.includes(o)
-          );
-        }
-        return { ...s, outcomes: next };
-      })
-    );
-  };
-
-  const removeSlot = (eventId: number) => {
-    if (locked) return;
-    setSlots((prev) => prev.filter((s) => s.eventId !== eventId));
-    setFacitByEvent((prev) => {
-      const next = { ...prev };
-      delete next[eventId];
-      return next;
+    setByEvent((prev) => {
+      const cur = prev[eventNumber] || [];
+      const has = cur.includes(outcome);
+      let next: Outcome[];
+      if (has) {
+        next = cur.filter((o) => o !== outcome);
+        if (!next.length) next = [outcome];
+      } else {
+        next = (["1", "X", "2"] as Outcome[]).filter(
+          (o) => o === outcome || cur.includes(o)
+        );
+      }
+      return { ...prev, [eventNumber]: next };
     });
   };
 
-  const addFromPool = (c: OddsetCandidate) => {
+  const resetToSeed = () => {
     if (locked) return;
-    setSlots((prev) => {
-      if (prev.some((s) => s.eventId === c.eventId)) return prev;
-      if (prev.length >= limit) return prev;
-      const outcomes = (c.pickCover?.length
-        ? [...c.pickCover]
-        : c.pick1x2
-          ? [c.pick1x2 as Outcome]
-          : (["1"] as Outcome[])) as Outcome[];
-      return [...prev, { eventId: c.eventId, outcomes }];
-    });
+    setByEvent(seedMyRowFromMatches(matches, seedSystem));
   };
 
-  const resetToTips = () => {
+  const clearToSingles = () => {
     if (locked) return;
-    setSlots(
-      orderHockey(tip.selectedHockey1x2 || [])
-        .slice(0, limit)
-        .map((c) => ({
-        eventId: c.eventId,
-        outcomes: (c.pickCover?.length
-          ? [...c.pickCover]
-          : c.pick1x2
-            ? [c.pick1x2 as Outcome]
-            : (["1"] as Outcome[])) as Outcome[],
-      }))
-    );
+    const next: Record<number, Outcome[]> = {};
+    for (const m of matches) {
+      const pick = (m.pick?.length ? m.pick[0] : "1") as Outcome;
+      next[m.eventNumber] = [pick];
+    }
+    setByEvent(next);
   };
 
   const clearUserFacit = () => setFacitByEvent({});
 
-  const usedIds = new Set(slots.map((s) => s.eventId));
-  const available = pool.filter((c) => !usedIds.has(c.eventId));
+  if (!coupon || matches.length < 7) {
+    return (
+      <div className="coupon rise my-coupon">
+        <div className="coupon-head">
+          <div>
+            <h3>Min rad · rättningsmall · Hockey 9</h3>
+            <p className="panel-lead" style={{ margin: 0 }}>
+              Ingen officiell 1X2-Tipset-kupong just nu.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const potLabel =
+    coupon.estimatedJackpotKr != null
+      ? `${Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")} kr`
+      : "–";
+  const omsLabel = netSale
+    ? `${Number(netSale).toLocaleString("sv-SE")} kr`
+    : "–";
 
   return (
-    <div className="coupon rise my-coupon">
+    <div className="coupon rise my-coupon h9-mall">
       <div className="coupon-head">
         <div>
-          <h3>Min rad · rättningsmall · Hockey 9</h3>
+          <h3>1X2-Tipset · Hockey 9 · rättningsmall</h3>
           <div style={{ color: "rgba(223,247,234,0.75)", fontSize: "0.85rem" }}>
-            1) Fyll tippet. 2) Lås. 3) Tryck 1/X/2 – tippet stannar, utfallet byts
-            och utdelningen (100 kr × odds) uppdateras. Behöver{" "}
-            {systemWinThreshold("hockey_1x2", limit)}/{limit} rätt.
+            Omgång #{coupon.roundId} · pott {potLabel} · oms {omsLabel}. 1)
+            Fyll tippet. 2) Lås. 3) Tryck 1/X/2 – tippet stannar, utfallet byts.
+            Behöver {matches.length}/{matches.length} rätt.
           </div>
         </div>
         <div className="coupon-cost">
-          {payout.costKr.toLocaleString("sv-SE")} kr
+          {String(costKr).replace(".", ",")} kr
           <div
             className="coupon-hit"
             style={{
-              color: payout.meetsMin
+              color: payoutSpan.meetsMin
                 ? "rgba(120, 220, 160, 0.95)"
                 : "rgba(240, 180, 100, 0.95)",
             }}
-            title={payout.note}
+            title={payoutSpan.note}
           >
             utdelning ~
             {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
           </div>
-          <div className="coupon-hit" style={{ opacity: 0.75 }}>
-            {locked
-              ? "följer dina 1X2-utfall"
-              : `spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr`}{" "}
-            · {slots.length}/{limit}
+        </div>
+      </div>
+
+      <div className="my-coupon-payout-span" title={payoutSpan.note}>
+        <div className="my-coupon-payout-span-label">
+          Utdelning vid {matches.length} rätt (estimat · PoolX)
+        </div>
+        <div className="my-coupon-payout-span-row">
+          <div className="my-coupon-payout-span-side">
+            <span className="my-coupon-payout-span-tag">Från</span>
+            <span className="my-coupon-payout-span-sum">
+              {Math.round(spanLowKr).toLocaleString("sv-SE")} kr
+            </span>
+            <span className="my-coupon-payout-span-hint">lägsta</span>
+          </div>
+          <div className="my-coupon-payout-span-sep" aria-hidden>
+            →
+          </div>
+          <div className="my-coupon-payout-span-side">
+            <span className="my-coupon-payout-span-tag">Till</span>
+            <span className="my-coupon-payout-span-sum">
+              {Math.round(spanHighKr).toLocaleString("sv-SE")} kr
+            </span>
+            <span className="my-coupon-payout-span-hint">högsta</span>
           </div>
         </div>
+        <p className="my-coupon-payout-span-note">
+          {netSale
+            ? `Oms ${Number(netSale).toLocaleString("sv-SE")} kr · ~80 % till ${matches.length}-rätt. `
+            : ""}
+          Spannet följer tippets gardering och radfördelning
+          {locked ? " + dina 1X2 på kvarvarande" : ""}.
+        </p>
       </div>
 
       <div className="my-coupon-winbox">
@@ -3339,19 +3403,19 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           {correction.currentWinKr != null
             ? `${Math.round(correction.currentWinKr).toLocaleString("sv-SE")} kr`
             : correction.stillPossible
-              ? `Pågår · ~${Math.round(correction.potentialKr).toLocaleString(
-                  "sv-SE"
-                )} kr`
+              ? `Pågår · ${Math.round(spanLowKr).toLocaleString("sv-SE")}–${Math.round(
+                  spanHighKr
+                ).toLocaleString("sv-SE")} kr`
               : "0 kr"}
         </div>
         <div className="my-coupon-winbox-meta">
           {correction.won} rätt · {correction.lost} fel
           {correction.live > 0 ? ` · ${correction.live} live` : ""}
           {correction.pending > 0 ? ` · ${correction.pending} kvar` : ""}
-          {" · "}behöver {correction.winNeed}/{correction.total || limit}
-          {locked
-            ? ` · utdelning ${Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr`
-            : ""}
+          {" · "}behöver {correction.winNeed}/{correction.total}
+          {` · spann ${Math.round(spanLowKr).toLocaleString("sv-SE")}–${Math.round(
+            spanHighKr
+          ).toLocaleString("sv-SE")} kr`}
         </div>
       </div>
 
@@ -3394,11 +3458,6 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
             Följ estimat
           </button>
         </div>
-        <p className="panel-lead" style={{ margin: "0.35rem 0 0" }}>
-          {locked
-            ? "Utdelningen = 100 kr × odds för klara + dina 1X2-utfall."
-            : "Lås tippraden först. Därefter byter 1X2 utfall och utdelningen."}
-        </p>
       </div>
 
       <div className="my-coupon-actions">
@@ -3412,18 +3471,18 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         <button
           type="button"
           className="system-btn"
-          onClick={resetToTips}
+          onClick={resetToSeed}
           disabled={locked}
         >
-          Utgå från tips
+          Utgå från system 48 kr
         </button>
         <button
           type="button"
           className="system-btn"
-          onClick={() => setShowPool((v) => !v)}
+          onClick={clearToSingles}
           disabled={locked}
         >
-          {showPool ? "Dölj matcher" : "Lägg till match"}
+          Rak tipprad
         </button>
         <button
           type="button"
@@ -3442,85 +3501,70 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         </p>
       ) : (
         <p className="my-row-lock-note" style={{ color: "rgba(223,247,234,0.65)" }}>
-          Tippa och gardera. När raden är klar: tryck Lås tipprad.
+          Tippa och gardera på den fasta 1X2-Tipset-kupongen. När raden är klar:
+          lås tipprad.
         </p>
       )}
 
-      {slots.length === 0 ? (
-        <p className="panel-lead">Välj upp till {limit} matcher från poolen.</p>
-      ) : (
-        slots.map((s, i) => {
-          const c = byId.get(s.eventId);
-          const cover = coverFromOutcomes(s.outcomes);
-          const oddsMap = c ? hockeyCandidateOdds(c) : {};
-          const resolved = resolveFacit(s.eventId);
-          const tipHit =
-            resolved.outcome != null && s.outcomes.includes(resolved.outcome);
-          const tipMiss =
-            resolved.source !== "live" &&
-            resolved.outcome != null &&
-            !s.outcomes.includes(resolved.outcome);
-          const rowClass = [
-            "coupon-row",
-            "my-coupon-correct-row",
-            resolved.finished ? "facit-finished" : "",
-            resolved.source === "live" ? "facit-live" : "",
-            tipHit && resolved.source !== "live" ? "facit-hit" : "",
-            tipMiss ? "facit-miss" : "",
-            locked ? "is-locked" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return (
-            <div className={rowClass} key={s.eventId}>
-              <strong>{i + 1}</strong>
+      {matches.map((m) => {
+        const outcomes = byEvent[m.eventNumber] || ["1"];
+        const cover = coverFromOutcomes(outcomes);
+        const resolved = resolveFacit(m);
+        const tipHit =
+          resolved.outcome != null && outcomes.includes(resolved.outcome);
+        const tipMiss =
+          resolved.source !== "live" &&
+          resolved.outcome != null &&
+          !outcomes.includes(resolved.outcome);
+        const folkPct = (o: Outcome) =>
+          o === "1"
+            ? m.svenskaFolket.one
+            : o === "X"
+              ? m.svenskaFolket.x
+              : m.svenskaFolket.two;
+        const rowClass = [
+          "coupon-row",
+          "my-coupon-correct-row",
+          "h9-mall-row",
+          resolved.finished ? "facit-finished" : "",
+          resolved.source === "live" ? "facit-live" : "",
+          tipHit && resolved.source !== "live" ? "facit-hit" : "",
+          tipMiss ? "facit-miss" : "",
+          locked ? "is-locked" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return (
+          <div className={rowClass} key={m.eventNumber}>
+            <strong>{m.eventNumber}</strong>
+            <div>
               <div>
-                <div>
-                  {c ? `${c.home}–${c.away}` : `Match ${s.eventId}`}
-                  {!locked && (
-                    <button
-                      type="button"
-                      className="my-row-remove"
-                      onClick={() => removeSlot(s.eventId)}
-                      aria-label="Ta bort match"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-                <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>
-                  {locked ? "Tipp " : ""}
-                  {cover === "hel"
-                    ? "Helgardering"
-                    : cover === "halv"
-                      ? `Halv ${s.outcomes.join("")}`
-                      : `Enkel ${s.outcomes[0]}`}
-                  {c
-                    ? ` · odds ${(["1", "X", "2"] as Outcome[])
-                        .map((o) => {
-                          const od = oddsMap[o];
-                          return od != null
-                            ? `${o} ${String(od).replace(".", ",")}`
-                            : null;
-                        })
-                        .filter(Boolean)
-                        .join(" · ")}`
-                    : ""}
-                  {resolved.label ? ` · ${resolved.label}` : ""}
-                  {resolved.outcome && resolved.source !== "none"
-                    ? tipHit
-                      ? " · rätt"
-                      : tipMiss
-                        ? " · fel"
-                        : ""
-                    : ""}
-                  {resolved.finished
-                    ? " · klar"
-                    : locked
-                      ? " · tryck 1X2 = utfall"
-                      : ""}
-                </div>
+                {m.home.name}–{m.away.name}
               </div>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>
+                {fmtTime(m.matchStart)} ·{" "}
+                {locked ? "Tipp " : ""}
+                {cover === "hel"
+                  ? "Helgardering"
+                  : cover === "halv"
+                    ? `Halv ${outcomes.join("")}`
+                    : `Enkel ${outcomes[0]}`}
+                {resolved.label ? ` · ${resolved.label}` : ""}
+                {resolved.outcome && resolved.source !== "none"
+                  ? tipHit
+                    ? " · rätt"
+                    : tipMiss
+                      ? " · fel"
+                      : ""
+                  : ""}
+                {resolved.finished
+                  ? " · klar"
+                  : locked
+                    ? " · tryck 1X2 = utfall"
+                    : ""}
+              </div>
+            </div>
+            <div className="h9-mall-marks">
               <div
                 className="coupon-marks"
                 title={
@@ -3532,7 +3576,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
                 }
               >
                 {(["1", "X", "2"] as Outcome[]).map((o) => {
-                  const tipped = s.outcomes.includes(o);
+                  const tipped = outcomes.includes(o);
                   const isOutcome = resolved.outcome === o;
                   return (
                     <button
@@ -3547,40 +3591,22 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
                       }`}
                       aria-pressed={locked ? isOutcome : tipped}
                       disabled={resolved.finished}
-                      onClick={() => onMarkClick(s.eventId, o)}
+                      onClick={() => onMarkClick(m.eventNumber, o)}
                     >
                       {o}
                     </button>
                   );
                 })}
               </div>
+              <div className="h9-mall-folk" aria-label="Radfördelning">
+                {(["1", "X", "2"] as Outcome[]).map((o) => (
+                  <span key={o}>{folkPct(o)}%</span>
+                ))}
+              </div>
             </div>
-          );
-        })
-      )}
-
-      {showPool && !locked && available.length > 0 && (
-        <div className="my-hockey-pool">
-          <p className="panel-lead" style={{ marginBottom: "0.5rem" }}>
-            Godkända matcher ({available.length}) – klicka för att lägga till
-            {slots.length >= limit ? " (rad full)" : ""}.
-          </p>
-          <div className="my-coupon-actions">
-            {available.slice(0, 24).map((c) => (
-              <button
-                key={c.eventId}
-                type="button"
-                className="system-btn"
-                disabled={slots.length >= limit}
-                onClick={() => addFromPool(c)}
-              >
-                {c.home}–{c.away}
-                {c.pick1x2 ? ` · ${c.pick1x2}` : ""}
-              </button>
-            ))}
           </div>
-        </div>
-      )}
+        );
+      })}
 
       <div
         style={{
@@ -3594,11 +3620,11 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
         }}
       >
         <span>
-          {payout.rows} komb. × 100 kr
+          {rows} komb. × {String(rowPrice).replace(".", ",")} kr
           {" · "}
-          {slots.filter((s) => s.outcomes.length >= 3).length} hel ·{" "}
-          {slots.filter((s) => s.outcomes.length === 2).length} halv ·{" "}
-          {slots.filter((s) => s.outcomes.length === 1).length} enkel
+          {picks.filter((p) => p.outcomes.length >= 3).length} hel ·{" "}
+          {picks.filter((p) => p.outcomes.length === 2).length} halv ·{" "}
+          {picks.filter((p) => p.outcomes.length === 1).length} enkel
           {locked ? " · tipprad låst" : ""}
         </span>
         <span>

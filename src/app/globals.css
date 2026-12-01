@@ -1598,6 +1598,23 @@ a.product-btn:hover {
   gap: 0.35rem;
 }
 
+/* Hockey 9 rättningsmall – radfördelning under 1X2 */
+.h9-mall-marks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.2rem;
+}
+.h9-mall-folk {
+  display: grid;
+  grid-template-columns: repeat(3, 2rem);
+  gap: 0.25rem;
+  font-size: 0.65rem;
+  color: rgba(223, 247, 234, 0.65);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 /* 1X2-Tipset · Hockey 9 – egen kupongsida (inte Powerplay/Oddset) */
 .h9-page {
   display: flex;
