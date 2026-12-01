@@ -6,15 +6,20 @@ import type {
   SystemPick,
 } from "./types";
 
-/** Standardgolv (Stryk/Europa/Hockey 9 m.fl.). Ingen övre gräns. */
+/** Standardgolv (Stryk/Europa m.fl.). Ingen övre gräns. */
 export const MIN_PAYOUT_KR = 3000;
-/** Golv för Powerplay och Topptipset – gäller alla system. */
+/**
+ * Golv för omsättningspoolerna Powerplay, Topptipset och Hockey 9
+ * (samma rättningsmall-struktur: lås tipprad → sätt utfall → Från/Till).
+ */
 export const MIN_PAYOUT_PP_TOPP_KR = 2000;
 
 /** Minsta utdelning per produkt (golv, ingen tak). */
 export function minPayoutForProduct(product: string | null | undefined): number {
   const p = String(product || "").toLowerCase();
-  if (p === "powerplay" || p === "topptipset") return MIN_PAYOUT_PP_TOPP_KR;
+  if (p === "powerplay" || p === "topptipset" || p === "hockey9") {
+    return MIN_PAYOUT_PP_TOPP_KR;
+  }
   return MIN_PAYOUT_KR;
 }
 
@@ -428,7 +433,7 @@ export function systemRowCount(picks: SystemPick[]): number {
 
 /**
  * Hockey 9: systemrad-estimat = insats × oddsprodukt.
- * 100 kr på niofalt kräver oddsprodukt ≥ 30 för ≥ 3000 kr.
+ * 100 kr på niofalt kräver oddsprodukt ≥ 20 för ≥ 2000 kr (samma golv som PP/Topp).
  */
 export function estimateHockey9Payout(args: {
   odds: number[];
@@ -438,7 +443,7 @@ export function estimateHockey9Payout(args: {
   const odds = args.odds.filter((o) => o > 1 && o < 80);
   let product = 1;
   for (const o of odds) product *= o;
-  const minKr = MIN_PAYOUT_KR;
+  const minKr = minPayoutForProduct("hockey9");
   const estimatedKr = Math.round(stake * product);
   const highKr = estimatedKr;
   const lowKr = estimatedKr;
@@ -480,7 +485,7 @@ export function estimateHockey9PayoutRange(args: {
   unitStakeKr?: number;
 }): MaxPayoutEstimate & { rows: number; costKr: number } {
   const stake = args.unitStakeKr ?? 100;
-  const minKr = MIN_PAYOUT_KR;
+  const minKr = minPayoutForProduct("hockey9");
   const legs = args.legs.filter((l) => l.outcomes.length > 0);
   let lowProduct = 1;
   let highProduct = 1;

@@ -3345,11 +3345,11 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           <div
             className="coupon-hit"
             style={{
-              color: payoutSpan.meetsMin
+              color: (locked ? pathPayout.meetsMin : payoutSpan.meetsMin)
                 ? "rgba(120, 220, 160, 0.95)"
                 : "rgba(240, 180, 100, 0.95)",
             }}
-            title={payoutSpan.note}
+            title={locked ? pathPayout.note : payoutSpan.note}
           >
             utdelning ~
             {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
@@ -3381,6 +3381,15 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           </div>
         </div>
         <p className="my-coupon-payout-span-note">
+          Golv {payoutSpan.minKr.toLocaleString("sv-SE")} kr
+          {locked
+            ? pathPayout.meetsMin
+              ? " · aktuell väg över golvet"
+              : " · aktuell väg under golvet"
+            : payoutSpan.meetsMin
+              ? " · spannet når golvet"
+              : " · spannet under golvet"}
+          {". "}
           {netSale
             ? `Oms ${Number(netSale).toLocaleString("sv-SE")} kr · ~80 % till ${matches.length}-rätt. `
             : ""}
@@ -3952,11 +3961,11 @@ function MyCouponView({
           <div
             className="coupon-hit"
             style={{
-              color: payoutSpan.meetsMin
+              color: (locked ? pathPayout.meetsMin : payoutSpan.meetsMin)
                 ? "rgba(120, 220, 160, 0.95)"
                 : "rgba(240, 180, 100, 0.95)",
             }}
-            title={payoutSpan.note}
+            title={locked ? pathPayout.note : payoutSpan.note}
           >
             utdelning ~
             {Math.round(effectivePayoutKr).toLocaleString("sv-SE")} kr
@@ -3988,6 +3997,15 @@ function MyCouponView({
           </div>
         </div>
         <p className="my-coupon-payout-span-note">
+          Golv {payoutSpan.minKr.toLocaleString("sv-SE")} kr
+          {locked
+            ? pathPayout.meetsMin
+              ? " · aktuell väg över golvet"
+              : " · aktuell väg under golvet"
+            : payoutSpan.meetsMin
+              ? " · spannet når golvet"
+              : " · spannet under golvet"}
+          {". "}
           {draw.netSale
             ? `Oms ${String(draw.netSale).replace(",00", "")} kr · 70 % till 8-rätt. `
             : ""}
@@ -7570,7 +7588,7 @@ export default function App() {
           </h1>
           <p className="brand-tag">
             Sista kollen 10 min före spelstopp: tips ställs om efter färska
-            odds/omsättning (PP/Topp golv 2 000 kr, övriga 3 000 kr). Tryck på
+            odds/omsättning (PP/Topp/Hockey 9 golv 2 000 kr, övriga 3 000 kr). Tryck på
             Gamla resultat för rätt/fel – syns 8 h efter start/klart (inga
             framtida matcher). Powerplay/Topptipset lär av missar. Stryk/Mål:
             lagnyheter ca 15 min före avspark.

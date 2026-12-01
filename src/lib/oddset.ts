@@ -40,7 +40,7 @@ import {
 } from "./oddsetHockey";
 import {
   estimateHockey9Payout,
-  MIN_PAYOUT_KR,
+  minPayoutForProduct,
   type MaxPayoutEstimate,
 } from "./poolPayout";
 import {
@@ -1929,8 +1929,9 @@ function estimateHockey9FromCoupon(
   picks: OddsetCandidate[]
 ): MaxPayoutEstimate {
   const jackpot = coupon?.estimatedJackpotKr;
+  const minKr = minPayoutForProduct("hockey9");
   if (jackpot != null && jackpot > 0) {
-    const meetsMin = jackpot >= MIN_PAYOUT_KR;
+    const meetsMin = jackpot >= minKr;
     const oms = coupon?.turnoverKr;
     return {
       estimatedKr: jackpot,
@@ -1941,14 +1942,14 @@ function estimateHockey9FromCoupon(
       oddsBasedKr: jackpot,
       folkBasedKr: jackpot,
       meetsMin,
-      minKr: MIN_PAYOUT_KR,
+      minKr,
       note: meetsMin
         ? `Hockey 9 · 1X2-Tipset · uppskattad 9-rättspott ~${jackpot.toLocaleString("sv-SE")} kr${
             oms != null
               ? ` · omsättning ${Math.round(oms).toLocaleString("sv-SE")} kr`
               : ""
           }.`
-        : `Hockey 9 · 1X2-Tipset · pott ~${jackpot.toLocaleString("sv-SE")} kr – under golvet ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr.`,
+        : `Hockey 9 · 1X2-Tipset · pott ~${jackpot.toLocaleString("sv-SE")} kr – under golvet ${minKr.toLocaleString("sv-SE")} kr.`,
     };
   }
   return estimateHockey9Payout({
@@ -2695,7 +2696,7 @@ export async function buildOddsetDayTip(opts?: {
       "Nation/liga styr tänket: NHL ≠ SHL (paritet, kryss, resor, tabell); fotboll PL ≠ Allsvenskan ≠ Serie A (oddsband + tabell).",
       usedOfficialCoupon
         ? `Hockey 9: samma upplägg som Powerplay/Topptipset men 9 matcher – officiell 1X2-Tipset-kupong, folkstreck, system 48–720 kr och omsättningspott.`
-        : `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter. Fallback när 1X2-Tipset-kupong saknas.`,
+        : `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${minPayoutForProduct("hockey9").toLocaleString("sv-SE")} kr därefter. Fallback när 1X2-Tipset-kupong saknas.`,
       "Lågmålskontroll: Ö1,5 ensamt räcker inte – Ö/U-stege, xG, P(≤1 mål), Under 2,5, BTTS och kryss måste stödja öppet spel.",
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",
       "Efter varje avgjort tips lär sig analysen varför det gick rätt/fel och justerar nästa urval automatiskt.",
