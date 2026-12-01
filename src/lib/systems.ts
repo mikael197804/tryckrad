@@ -956,7 +956,7 @@ export function generateSystems(
   }
 
   return systems.sort((a, b) => {
-    // Produktgolv först (PP/Topp/Hockey 9: 2000, övriga 3000 – ingen tak), sedan högre utdelning
+    // Produktgolv först (PP/Topp 2000, övriga 3000 – ingen tak; Hockey 9 = PP/Topp), sedan högre utdelning
     const aPay = a.payoutMeetsMin ? 1 : 0;
     const bPay = b.payoutMeetsMin ? 1 : 0;
     if (aPay !== bPay) return bPay - aPay;

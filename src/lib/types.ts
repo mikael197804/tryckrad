@@ -341,7 +341,7 @@ export type GeneratedSystem = {
   estimatedMaxPayoutKr?: number | null;
   /** Lägsta beräknade utdelning vid fullträff (favoriter i gardering), kr. */
   estimatedLowPayoutKr?: number | null;
-  /** Produktgolv (PP/Topp/Hockey 9: 2000, övriga 3000). */
+  /** Produktgolv (PP/Topp 2000, övriga 3000; Hockey 9 samma som PP/Topp). */
   payoutMinKr?: number | null;
   /** true om högsta utdelning ≥ produktgolv. */
   payoutMeetsMin?: boolean;

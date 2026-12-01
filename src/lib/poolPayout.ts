@@ -8,15 +8,13 @@ import type {
 
 /** Standardgolv (Stryk/Europa m.fl.). Ingen övre gräns. */
 export const MIN_PAYOUT_KR = 3000;
-/**
- * Golv för omsättningspoolerna Powerplay, Topptipset och Hockey 9
- * (samma rättningsmall-struktur: lås tipprad → sätt utfall → Från/Till).
- */
+/** Golv för Powerplay och Topptipset – gäller alla system. Oförändrat. */
 export const MIN_PAYOUT_PP_TOPP_KR = 2000;
 
 /** Minsta utdelning per produkt (golv, ingen tak). */
 export function minPayoutForProduct(product: string | null | undefined): number {
   const p = String(product || "").toLowerCase();
+  // Hockey 9 får samma golv som PP/Topp; PP/Topp-värdet ändras inte.
   if (p === "powerplay" || p === "topptipset" || p === "hockey9") {
     return MIN_PAYOUT_PP_TOPP_KR;
   }
