@@ -1,0 +1,10 @@
+{
+  "name": "Mikael’s tips",
+  "short_name": "Mikael’s tips",
+  "description": "Mikael’s tips – Topptipset, Powerplay, Oddset, Hockey 9 och fler.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07131f",
+  "theme_color": "#07131f",
+  "lang": "sv"
+}

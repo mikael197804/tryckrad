@@ -2,9 +2,28 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Mikael’s tips – Topptipset, Powerplay & Oddset",
+  applicationName: "Mikael’s tips",
+  title: {
+    default: "Mikael’s tips",
+    template: "%s · Mikael’s tips",
+  },
   description:
-    "Mikael’s tips: öppna Topptipset-, Powerplay- och Oddset-spel (fotboll 1X2, Hockey · 1X2 × 9 och Över 1,5) som går att tippa nu.",
+    "Mikael’s tips: Topptipset, Powerplay, Oddset, Hockey 9 (1X2-Tipset) och fler spel att tippa nu.",
+  manifest: "/manifest.webmanifest",
+  openGraph: {
+    type: "website",
+    locale: "sv_SE",
+    siteName: "Mikael’s tips",
+    title: "Mikael’s tips",
+    description:
+      "Mikael’s tips: Topptipset, Powerplay, Oddset, Hockey 9 och fler.",
+  },
+  twitter: {
+    card: "summary",
+    title: "Mikael’s tips",
+    description:
+      "Mikael’s tips: Topptipset, Powerplay, Oddset, Hockey 9 och fler.",
+  },
   appleWebApp: {
     capable: true,
     title: "Mikael’s tips",
