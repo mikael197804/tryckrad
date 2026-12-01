@@ -28,14 +28,15 @@ const TIER_SHARE: Record<string, number> = {
   topptipset: 0.7,
   stryktipset: 0.28,
   europatipset: 0.28,
-  hockey9: 0.4,
+  /** PoolX / 1X2-Tipset: ca 80 % återbetalning till 9-rättspotten. */
+  hockey9: 0.8,
   default: 0.35,
 };
 
-/** Poolspel där utdelning = (omsättning × 70 %) / vinnarrader. */
+/** Poolspel där utdelning ≈ (omsättning × share) / vinnarrader. */
 function isOmsattningsPoolProduct(product: string): boolean {
   const p = product.toLowerCase();
-  return p === "topptipset" || p === "powerplay";
+  return p === "topptipset" || p === "powerplay" || p === "hockey9";
 }
 
 function clamp(n: number, lo: number, hi: number): number {

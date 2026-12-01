@@ -756,7 +756,9 @@ function buildSystemForCost(
   const product = opts.product || "powerplay";
   const rowPrice = opts.rowPrice ?? 1;
   const hitFirst =
-    product === "powerplay" || product === "topptipset";
+    product === "powerplay" ||
+    product === "topptipset" ||
+    product === "hockey9";
   const lifted = liftPicksTowardMinPayout({
     product,
     matches,
@@ -800,9 +802,9 @@ function buildSystemForCost(
 
   const safetyNote =
     cost === 48
-      ? `Jakt på 8 rätt: hel/halv där det skakar, enkel bara vid stark konsensus (svagaste enkel ~${Math.round(minEnkel * 100)}%). Utdelningslyft blockeras så tipset inte byts till långodds.`
+      ? `Jakt på ${matches.length} rätt: hel/halv där det skakar, enkel bara vid stark konsensus (svagaste enkel ~${Math.round(minEnkel * 100)}%). Utdelningslyft blockeras så tipset inte byts till långodds.`
       : cost === DAILY_SYSTEM_COST_KR
-        ? `Dagligt system ${DAILY_SYSTEM_COST_KR} kr (${hel} hel · ${halv} halv · ${enklar.length} enkel) – jakt på 8 rätt, sparas i resultat 8 h.`
+        ? `Dagligt system ${DAILY_SYSTEM_COST_KR} kr (${hel} hel · ${halv} halv · ${enklar.length} enkel) – jakt på ${matches.length} rätt, sparas i resultat 8 h.`
         : `${hel} hel · ${halv} halv · ${enklar.length} enkel.`;
 
   const winLabel =
