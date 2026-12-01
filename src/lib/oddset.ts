@@ -41,7 +41,14 @@ import {
 import {
   estimateHockey9Payout,
   MIN_PAYOUT_KR,
+  type MaxPayoutEstimate,
 } from "./poolPayout";
+import {
+  fetchActiveHockey9Round,
+  poolxFixturesMatch,
+  type PoolxHockey9Round,
+  type PoolxPoolShare,
+} from "./poolx";
 import { OPEN_TIP_LEAD_MS, preCloseMinutes } from "./refresh";
 import {
   profileOddsBands,
@@ -126,6 +133,10 @@ export type OddsetCandidate = {
   awayTable?: TableContext | null;
   homeRest?: RestSignal | null;
   awayRest?: RestSignal | null;
+  /** Matchnummer på officiell 1X2-Tipset Hockey 9-kupong. */
+  couponEventNumber?: number | null;
+  /** Radfördelning (%) från PoolX / 1X2-Tipset. */
+  poolShare?: PoolxPoolShare | null;
 };
 
 export type OddsetDayTip = {
@@ -161,10 +172,12 @@ export type OddsetDayTip = {
   picksHockey1x2: number;
   /** Powerplay-liknande alertlistor för Hockey · 1X2. */
   hockeyAlerts?: HockeyAnalysisAlerts;
-  /** Beräknad utdelning Hockey 9 (100 kr-rad × oddsprodukt). */
+  /** Beräknad utdelning Hockey 9 (poolpott eller oddsprodukt-fallback). */
   hockey9EstimatedPayoutKr?: number | null;
   hockey9PayoutMeetsMin?: boolean;
   hockey9PayoutNote?: string | null;
+  /** Officiell 1X2-Tipset (PoolX) Hockey 9-kupong när den hittats. */
+  hockey9Coupon?: PoolxHockey9Round | null;
   rules: string[];
   disclaimer: string;
   /** Efteranalys + aspekter till nästa tips (uppdateras automatiskt). */
@@ -1902,6 +1915,176 @@ function selectUniquePicks(
   return picked;
 }
 
+function estimateHockey9FromCoupon(
+  coupon: PoolxHockey9Round | null,
+  picks: OddsetCandidate[]
+): MaxPayoutEstimate {
+  const jackpot = coupon?.estimatedJackpotKr;
+  if (jackpot != null && jackpot > 0) {
+    const meetsMin = jackpot >= MIN_PAYOUT_KR;
+    const oms = coupon?.turnoverKr;
+    return {
+      estimatedKr: jackpot,
+      lowKr: Math.round(jackpot * 0.7),
+      highKr: jackpot,
+      oddsProduct: 0,
+      folkShare: 0,
+      oddsBasedKr: jackpot,
+      folkBasedKr: jackpot,
+      meetsMin,
+      minKr: MIN_PAYOUT_KR,
+      note: meetsMin
+        ? `Hockey 9 · 1X2-Tipset · uppskattad 9-rättspott ~${jackpot.toLocaleString("sv-SE")} kr${
+            oms != null
+              ? ` · omsättning ${Math.round(oms).toLocaleString("sv-SE")} kr`
+              : ""
+          }.`
+        : `Hockey 9 · 1X2-Tipset · pott ~${jackpot.toLocaleString("sv-SE")} kr – under golvet ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr.`,
+    };
+  }
+  return estimateHockey9Payout({
+    odds: picks.map((p) => p.odds),
+    unitStakeKr: 100,
+  });
+}
+
+function pick1x2FromShare(
+  share: PoolxPoolShare
+): { pick: Oddset1x2Pick; conf: number } {
+  const entries: Array<[Oddset1x2Pick, number]> = [
+    ["1", share.one],
+    ["X", share.x],
+    ["2", share.two],
+  ];
+  entries.sort((a, b) => b[1] - a[1]);
+  const [pick, conf] = entries[0]!;
+  return { pick, conf };
+}
+
+function stubHockeyFromCouponFixture(
+  fix: PoolxHockey9Round["fixtures"][number],
+  ev: {
+    id: number;
+    homeName?: string;
+    awayName?: string;
+    name: string;
+    start: string;
+    group?: string;
+  } | null
+): OddsetCandidate {
+  const probs = fix.modelProb || fix.poolShare;
+  const { pick, conf } = pick1x2FromShare(probs);
+  const oddsFromPct = (pct: number) =>
+    pct > 0 ? Math.round((100 / pct) * 100) / 100 : 2.5;
+  const odds =
+    pick === "1"
+      ? oddsFromPct(probs.one)
+      : pick === "X"
+        ? oddsFromPct(probs.x)
+        : oddsFromPct(probs.two);
+  const eventId =
+    ev?.id ||
+    -Math.abs(
+      [...fix.fixtureId].reduce((s, c) => (s * 31 + c.charCodeAt(0)) | 0, 7)
+    );
+  return {
+    eventId,
+    home: ev?.homeName || fix.home,
+    away: ev?.awayName || fix.away,
+    league: ev?.group || "1X2-Tipset Hockey 9",
+    country: "",
+    kickoff: ev?.start || fix.kickoff,
+    sport: "hockey",
+    market: "1x2",
+    line: null,
+    pick1x2: pick,
+    pickCover: [pick],
+    odds,
+    odds15: null,
+    odds25: null,
+    odds35: null,
+    homeOdds: oddsFromPct(probs.one),
+    awayOdds: oddsFromPct(probs.two),
+    drawOdds: oddsFromPct(probs.x),
+    over25ProbPct: conf,
+    expectedGoals: null,
+    rivalry: { level: "none", note: "kupongmatch" },
+    redCard: {
+      level: "low",
+      probabilityPct: null,
+      oddsYes: null,
+      totalCardsLine: null,
+      totalCardsOverOdds: null,
+      note: "ej relevant",
+    },
+    score: conf,
+    reason: `1X2-Tipset #${fix.eventNumber}: tippar ${pick} efter ${
+      fix.modelProb ? "modell" : "radfördelning"
+    } (${conf} %)`,
+    url: ev?.id
+      ? `https://www.svenskaspel.se/oddset/event/${ev.id}`
+      : "https://www.svenskaspel.se/oddset",
+    couponEventNumber: fix.eventNumber,
+    poolShare: fix.poolShare,
+  };
+}
+
+/**
+ * Hockey 9 från officiell 1X2-Tipset-kupong: behåll kupongordning (1–9).
+ */
+function selectHockey9FromCoupon(
+  coupon: PoolxHockey9Round,
+  ranked: OddsetCandidate[],
+  events: Array<{
+    id: number;
+    homeName?: string;
+    awayName?: string;
+    name: string;
+    start: string;
+    group?: string;
+  }>
+): { picks: OddsetCandidate[]; estimate: MaxPayoutEstimate; matched: number } {
+  const byEvent = new Map(ranked.map((c) => [c.eventId, c]));
+  const picks: OddsetCandidate[] = [];
+  let matched = 0;
+
+  for (const fix of coupon.fixtures.slice(0, PICKS_HOCKEY_1X2)) {
+    let bestEv: (typeof events)[number] | null = null;
+    let bestScore = 0;
+    for (const ev of events) {
+      const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+      const away =
+        ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+      const score = poolxFixturesMatch(
+        { home: fix.home, away: fix.away },
+        { home, away }
+      );
+      if (score > bestScore) {
+        bestScore = score;
+        bestEv = ev;
+      }
+    }
+    const kambiHit = bestEv && bestScore >= 0.55 ? bestEv : null;
+    const base = kambiHit ? byEvent.get(kambiHit.id) : undefined;
+    if (base) {
+      matched += 1;
+      picks.push({
+        ...base,
+        couponEventNumber: fix.eventNumber,
+        poolShare: fix.poolShare,
+        reason: `1X2-Tipset #${fix.eventNumber}: ${base.reason}`,
+      });
+      continue;
+    }
+    // Alltid ta med kupongmatchen – stub om Oddset-analys saknas
+    if (kambiHit) matched += 1;
+    picks.push(stubHockeyFromCouponFixture(fix, kambiHit));
+  }
+
+  const estimate = estimateHockey9FromCoupon(coupon, picks);
+  return { picks, estimate, matched };
+}
+
 /**
  * Hockey 9: jakt på 9 rätt först, utdelningsgolv därefter.
  * Byter aldrig bort starka höga-score tips bara för längre odds.
@@ -2122,8 +2305,35 @@ export async function buildOddsetDayTip(opts?: {
 
   const maxAnalyze = 100;
   const toAnalyze = dayEvents.slice(0, maxAnalyze);
-  // Powerplay-lager på ishockey är tyngre (multi-book + mål + tabell) – begränsa
-  const toAnalyzeHockey = hockeyDayEvents.slice(0, 55);
+  // Officiell 1X2-Tipset Hockey 9-kupong (PoolX) – prioriteras i analysen
+  const hockey9Coupon = await fetchActiveHockey9Round();
+  const couponEventIds = new Set<number>();
+  if (hockey9Coupon) {
+    for (const fix of hockey9Coupon.fixtures) {
+      let bestId = 0;
+      let bestScore = 0;
+      for (const ev of hockeyDayEvents) {
+        const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+        const away =
+          ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+        const score = poolxFixturesMatch(
+          { home: fix.home, away: fix.away },
+          { home, away }
+        );
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = ev.id;
+        }
+      }
+      if (bestId && bestScore >= 0.55) couponEventIds.add(bestId);
+    }
+  }
+  // Powerplay-lager på ishockey är tyngre – kupongmatcher först, sedan övriga
+  const hockeyPrioritized = [
+    ...hockeyDayEvents.filter((e) => couponEventIds.has(e.id)),
+    ...hockeyDayEvents.filter((e) => !couponEventIds.has(e.id)),
+  ];
+  const toAnalyzeHockey = hockeyPrioritized.slice(0, 55);
   const footballLeagues = [
     ...new Set(toAnalyze.map((e) => e.group || "").filter(Boolean)),
   ];
@@ -2271,11 +2481,49 @@ export async function buildOddsetDayTip(opts?: {
   const selectedYellowCards = byKickoff(
     selectUniquePicks(candidatesYellowCards, PICKS_CARDS)
   );
-  const hockeyPick = selectHockey9ForMinPayout(
-    candidatesHockey1x2,
-    PICKS_HOCKEY_1X2
-  );
-  const selectedHockey1x2 = byKickoff(hockeyPick.picks);
+  let selectedHockey1x2: OddsetCandidate[];
+  let hockeyPickEstimate: MaxPayoutEstimate;
+  let usedOfficialCoupon = false;
+  if (hockey9Coupon && hockey9Coupon.fixtures.length >= 7) {
+    // Inkludera även matcher som redan startat (finns ej i open-listan)
+    const hockeyEventsForMatch = [
+      ...hockeyDayEvents,
+      ...((hockeyList?.events || [])
+        .map((w) => w.event)
+        .filter((ev): ev is KambiEvent => !!ev?.id && !!ev?.start) as KambiEvent[]),
+    ];
+    const seenIds = new Set<number>();
+    const dedupedEvents = hockeyEventsForMatch.filter((ev) => {
+      if (seenIds.has(ev.id)) return false;
+      seenIds.add(ev.id);
+      return true;
+    });
+    const fromCoupon = selectHockey9FromCoupon(
+      hockey9Coupon,
+      candidatesHockey1x2,
+      dedupedEvents
+    );
+    if (fromCoupon.picks.length >= 7) {
+      // Kupongordning (1–9), inte avsparkstid – samma rad som 1X2-Tipset
+      selectedHockey1x2 = fromCoupon.picks;
+      hockeyPickEstimate = fromCoupon.estimate;
+      usedOfficialCoupon = true;
+    } else {
+      const hockeyPick = selectHockey9ForMinPayout(
+        candidatesHockey1x2,
+        PICKS_HOCKEY_1X2
+      );
+      selectedHockey1x2 = byKickoff(hockeyPick.picks);
+      hockeyPickEstimate = hockeyPick.estimate;
+    }
+  } else {
+    const hockeyPick = selectHockey9ForMinPayout(
+      candidatesHockey1x2,
+      PICKS_HOCKEY_1X2
+    );
+    selectedHockey1x2 = byKickoff(hockeyPick.picks);
+    hockeyPickEstimate = hockeyPick.estimate;
+  }
   const hockeyAlerts = hockeyPp.alerts || emptyHockeyAlerts();
 
   await rememberOddsetTips([
@@ -2314,9 +2562,10 @@ export async function buildOddsetDayTip(opts?: {
     picksCards: PICKS_CARDS,
     picksHockey1x2: PICKS_HOCKEY_1X2,
     hockeyAlerts,
-    hockey9EstimatedPayoutKr: hockeyPick.estimate.highKr,
-    hockey9PayoutMeetsMin: hockeyPick.estimate.meetsMin,
-    hockey9PayoutNote: hockeyPick.estimate.note,
+    hockey9EstimatedPayoutKr: hockeyPickEstimate.highKr,
+    hockey9PayoutMeetsMin: hockeyPickEstimate.meetsMin,
+    hockey9PayoutNote: hockeyPickEstimate.note,
+    hockey9Coupon: usedOfficialCoupon ? hockey9Coupon : null,
     learning: {
       updatedAt: learningAfter.updatedAt,
       summary: learningAfter.lastSummary,
@@ -2334,7 +2583,9 @@ export async function buildOddsetDayTip(opts?: {
       "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",
       "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
       "Nation/liga styr tänket: NHL ≠ SHL (paritet, kryss, resor, tabell); fotboll PL ≠ Allsvenskan ≠ Serie A (oddsband + tabell).",
-      `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter (100 kr-rad × oddsprodukt).`,
+      usedOfficialCoupon
+        ? `Hockey 9: raden hämtas från 1X2-Tipset (PoolX) – samma nio matcher som på kupongen; tips 1X2 med Powerplay-analys per match.`
+        : `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter (100 kr-rad × oddsprodukt). Fallback när 1X2-Tipset-kupong saknas.`,
       "Lågmålskontroll: Ö1,5 ensamt räcker inte – Ö/U-stege, xG, P(≤1 mål), Under 2,5, BTTS och kryss måste stödja öppet spel.",
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",
       "Efter varje avgjort tips lär sig analysen varför det gick rätt/fel och justerar nästa urval automatiskt.",

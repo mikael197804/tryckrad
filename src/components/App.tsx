@@ -2929,6 +2929,16 @@ function hockeyTrackedOutcome1x2(
 }
 
 function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
+  const orderHockey = (list: OddsetCandidate[]) => {
+    if (tip.hockey9Coupon) {
+      return [...list].sort(
+        (a, b) =>
+          (a.couponEventNumber || 999) - (b.couponEventNumber || 999) ||
+          new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime()
+      );
+    }
+    return sortOddsetByKickoff(list);
+  };
   const pool = useMemo(() => {
     const byId = new Map<number, OddsetCandidate>();
     for (const c of [
@@ -2937,8 +2947,8 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     ]) {
       if (!byId.has(c.eventId)) byId.set(c.eventId, c);
     }
-    return sortOddsetByKickoff([...byId.values()]);
-  }, [tip.selectedHockey1x2, tip.candidatesHockey1x2]);
+    return orderHockey([...byId.values()]);
+  }, [tip.selectedHockey1x2, tip.candidatesHockey1x2, tip.hockey9Coupon]);
 
   const playDate = tip.playDate || tip.playDateLabel || "hockey9";
   const drawKey = Number(String(playDate).replace(/\D/g, "") || 0);
@@ -2962,7 +2972,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
 
   const loadBoot = () => {
     const saved = loadMyRowState("hockey9", drawKey);
-    const fromTip = sortOddsetByKickoff(tip.selectedHockey1x2 || [])
+    const fromTip = orderHockey(tip.selectedHockey1x2 || [])
       .slice(0, limit)
       .map((c) => ({
       eventId: c.eventId,
@@ -3234,7 +3244,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
   const resetToTips = () => {
     if (locked) return;
     setSlots(
-      sortOddsetByKickoff(tip.selectedHockey1x2 || [])
+      orderHockey(tip.selectedHockey1x2 || [])
         .slice(0, limit)
         .map((c) => ({
         eventId: c.eventId,
@@ -5495,14 +5505,20 @@ function HistoryView({
 
 function Hockey9View({ tip }: { tip: OddsetDayTip }) {
   const picksHockey = tip.picksHockey1x2 ?? 9;
+  const coupon = tip.hockey9Coupon;
   const tracked = (tip.tracked || []).filter(
     (t) => t.sport === "hockey" || (t.market === "1x2" && /hockey/i.test(t.league || ""))
   );
   const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
-  const picksHockey1x2 = filterOpenOddsetTips(
-    sortOddsetByKickoff(tip.selectedHockey1x2 || []),
-    trackedByKey
-  );
+  // Officiell kupong: behåll 1X2-Tipset-ordning (1–9). Annars avsparkstid.
+  const orderedPicks = coupon
+    ? [...(tip.selectedHockey1x2 || [])].sort(
+        (a, b) =>
+          (a.couponEventNumber || 0) - (b.couponEventNumber || 0) ||
+          new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime()
+      )
+    : sortOddsetByKickoff(tip.selectedHockey1x2 || []);
+  const picksHockey1x2 = filterOpenOddsetTips(orderedPicks, trackedByKey);
   const settledCount = tracked.filter(
     (x) => x.outcome === "won" || x.outcome === "lost"
   ).length;
@@ -5516,15 +5532,25 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
     ),
     trackedByKey
   );
+  const stopLabel = coupon?.openTo
+    ? new Date(coupon.openTo).toLocaleString("sv-SE", {
+        timeZone: "Europe/Stockholm",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
 
   return (
     <div className="rise">
       <section className="panel">
         <h2>Hockey 9 · {tip.playDateLabel}</h2>
         <p className="panel-lead">
-          <strong>{picksHockey} tips</strong> ishockey · 1X2 (regulation, X
-          efter 60 min) – samma analyslager som Powerplay: tabell,
-          matchbelastning, vila, multi-book/överodds och målanalys. Pågående ~
+          <strong>{picksHockey} tips</strong> ishockey · 1X2
+          {coupon
+            ? " från 1X2-Tipset-kupongen"
+            : " (regulation, X efter 60 min)"}{" "}
+          – Powerplay-analys per match. Pågående ~
           {TIP_HISTORY_PENDING_HOURS} h · avgjorda {TIP_HISTORY_SETTLED_DAYS}{" "}
           dagar i Resultat.
           {tip.eligibleHockey1x2Count != null
@@ -5539,10 +5565,26 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
           .
         </p>
         <ul className="alert-list table-alerts">
-          <li>
-            Hockey 9 = nio 1X2-tips på ishockey med Powerplay-analys (inte
-            Oddset Ö1,5/fotboll).
-          </li>
+          {coupon ? (
+            <li>
+              Raden hämtas från <strong>1X2-Tipset · Hockey 9</strong>
+              {coupon.roundId ? ` (#${coupon.roundId})` : ""}
+              {stopLabel ? ` · spelstopp ${stopLabel}` : ""}
+              {coupon.turnoverKr != null
+                ? ` · omsättning ${Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr`
+                : ""}
+              {coupon.estimatedJackpotKr != null
+                ? ` · uppskattad 9-rättspott ~${Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")} kr`
+                : ""}
+              .
+            </li>
+          ) : (
+            <li>
+              Hockey 9 = nio 1X2-tips på ishockey med Powerplay-analys (inte
+              Oddset Ö1,5/fotboll). Officiell 1X2-Tipset-kupong saknas just nu –
+              fallback till Oddset-urval.
+            </li>
+          )}
           <li>
             Rättningsmall för pågående Hockey 9 finns under fliken{" "}
             <strong>Mallar</strong> (behöver 8/9 rätt).
@@ -5564,7 +5606,9 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
           Spela dessa · Hockey 9 ({picksHockey1x2.length}/{picksHockey})
         </h2>
         <p className="panel-lead">
-          Tipprad med samma kort som Powerplay (målblock, oddsryck, tabell/vila).
+          {coupon
+            ? "Samma matcher som på 1X2-Tipset-kupongen, i kupongordning. Tippa 1/X/2 med Powerplay-lager."
+            : "Tipprad med samma kort som Powerplay (målblock, oddsryck, tabell/vila)."}
         </p>
 
         {picksHockey1x2.length > 0 && (
