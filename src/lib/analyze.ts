@@ -36,6 +36,7 @@ import type {
   ValueOddsInfo,
 } from "./types";
 import {
+  isUnfamiliarLeagueContext,
   learningAdjustForMatch,
   type LearningMemory,
 } from "./learning";
@@ -302,8 +303,10 @@ function buildPick(
   awayTable: TableContext,
   homeRest: RestSignal,
   awayRest: RestSignal,
-  valueOdds?: ValueOddsInfo | null
+  valueOdds?: ValueOddsInfo | null,
+  opts?: { unfamiliar?: boolean }
 ): { pick: Outcome[]; reason: string; valueOutcomes: Outcome[] } {
+  const unfamiliar = !!opts?.unfamiliar;
   const ranked = (
     [
       { o: "1" as const, s: scores.score1 },
@@ -319,14 +322,24 @@ function buildPick(
 
   let pick: Outcome[] = [top.o];
 
-  // Högre ribba för enkel – 48 kr-system kräver säkra enklar
-  if (gap < 0.1 || top.s < 0.52) {
+  // Kända ligor: behåll nuvarande ribba. Nya lag/länder: hårdare krav på enkel.
+  const gapHalf = unfamiliar ? 0.14 : 0.1;
+  const topHalf = unfamiliar ? 0.56 : 0.52;
+  const gapSoft = unfamiliar ? 0.22 : 0.18;
+  const topEnkel = unfamiliar ? 0.68 : 0.62;
+  const gapEnkel = unfamiliar ? 0.24 : 0.2;
+
+  if (unfamiliar) {
+    reasons.push("ny liga/lag utan full kontroll – mer gardering");
+  }
+
+  if (gap < gapHalf || top.s < topHalf) {
     pick = [top.o, second.o];
     reasons.push("jämnt/svagt läge – halvgardering för träffsäkerhet");
-  } else if (gap < 0.18 && second.s > 0.2) {
+  } else if (gap < gapSoft && second.s > 0.2) {
     pick = [top.o, second.o];
     reasons.push("osäker favorit – halv för säkerhet");
-  } else if (top.s >= 0.62 && gap >= 0.2) {
+  } else if (top.s >= topEnkel && gap >= gapEnkel) {
     reasons.push(
       `stark enkel ${top.o} (${Math.round(top.s * 100)}%, marginal ${Math.round(gap * 100)}%)`
     );
@@ -337,6 +350,9 @@ function buildPick(
 
   if (homeFatigue.level === "high" || awayFatigue.level === "high") {
     reasons.push("hög matchbelastning påverkar bedömningen");
+    if (unfamiliar && !pick.includes("X") && scores.scoreX >= 0.16) {
+      pick = [...pick, "X"];
+    }
   }
 
   if (
@@ -361,7 +377,8 @@ function buildPick(
       .filter((r) => r.level !== "none")
       .map((r) => r.note);
     reasons.push(restNotes.join(". "));
-    if (!pick.includes("X") && scores.scoreX >= 0.18) {
+    const xFloor = unfamiliar ? 0.14 : 0.18;
+    if (!pick.includes("X") && scores.scoreX >= xFloor) {
       pick = [...pick, "X"];
     }
   }
@@ -769,6 +786,12 @@ export async function analyzeDraw(
     } else if (valueOdds.folkOddsDisagree && !valueOdds.admin?.verdict) {
       valueAlerts.push(`Match ${event.eventNumber}: ${valueOdds.note}`);
     }
+    const unfamiliar = isUnfamiliarLeagueContext({
+      league,
+      hasTable: !!table,
+      homeComfort: homeTable.comfort,
+      awayComfort: awayTable.comfort,
+    });
     const { pick, reason, valueOutcomes } = buildPick(
       adjusted,
       homeFatigue,
@@ -777,7 +800,8 @@ export async function analyzeDraw(
       awayTable,
       homeRest,
       awayRest,
-      valueOdds
+      valueOdds,
+      { unfamiliar }
     );
     const pickReason = learningNotes.length
       ? `${reason}. ${learningNotes[0]}`

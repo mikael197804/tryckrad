@@ -401,19 +401,26 @@ function buildBiases(lessons: MatchLesson[]): LearningMemory["biases"] {
     l.kinds.includes("overodds_worked")
   ).length;
 
-  // Starkare bias efter 2-missar (X-skräll / favoritfall) → nästa tipprad
-  const boostX = Math.min(0.09, (xSurprise / n) * 0.12);
-  const cutShortFavourite = Math.min(0.08, (favFail / n) * 0.11);
-  const trustOverOdds = Math.min(0.06, ((overMiss + overWorked) / Math.max(lessons.length, 1)) * 0.12);
-  const distrustFolkFavourite = Math.min(0.055, (folkWrong / n) * 0.08);
+  // Lätt bias efter missar – håll tippraden stabil (edge i PP/Topp ska inte
+  // skruvas om av en enstaka omgångs statistik).
+  const boostX = Math.min(0.045, (xSurprise / n) * 0.06);
+  const cutShortFavourite = Math.min(0.04, (favFail / n) * 0.055);
+  const trustOverOdds = Math.min(
+    0.03,
+    ((overMiss + overWorked) / Math.max(lessons.length, 1)) * 0.06
+  );
+  const distrustFolkFavourite = Math.min(0.028, (folkWrong / n) * 0.04);
 
   const bits: string[] = [];
-  if (boostX > 0.015) bits.push(`fler X-missar → höj kryssvikt (+${(boostX * 100).toFixed(1)}%)`);
-  if (cutShortFavourite > 0.015)
-    bits.push(`favoriter föll → tona ner udda favoriter`);
-  if (trustOverOdds > 0.015) bits.push(`överodds borde vägts in mer`);
-  if (distrustFolkFavourite > 0.015) bits.push(`folkfel → lita mindre på folkfavorit`);
-  if (!bits.length) bits.push("senaste omgångarna i balans – behåll basmodellen");
+  if (boostX > 0.012)
+    bits.push(`fler X-missar → lätt höjd kryssvikt (+${(boostX * 100).toFixed(1)}%)`);
+  if (cutShortFavourite > 0.012)
+    bits.push(`favoriter föll → lätt tona ner udda favoriter`);
+  if (trustOverOdds > 0.012) bits.push(`överodds borde vägts in något mer`);
+  if (distrustFolkFavourite > 0.012)
+    bits.push(`folkfel → lita lite mindre på folkfavorit`);
+  if (!bits.length)
+    bits.push("senaste omgångarna i balans – behåll basmodellen (stabil tipprad)");
 
   return {
     boostX,
@@ -663,6 +670,56 @@ export function leagueNationFamily(league: string | null | undefined): string {
   return l.slice(0, 28);
 }
 
+/** Kända PP/Topp-ligor där tippraden ska hållas stabil (inte skruvas om varje omgång). */
+const STABLE_LEAGUE_FAMILIES = new Set([
+  "nhl",
+  "shl",
+  "hockey_ha",
+  "hockey_europe",
+  "sweden",
+  "england",
+  "spain",
+  "italy",
+  "germany",
+  "france",
+  "netherlands",
+  "belgium",
+  "portugal",
+  "scotland",
+  "europe_cups",
+]);
+
+export function isStableLeagueFamily(
+  leagueOrFamily: string | null | undefined
+): boolean {
+  const raw = String(leagueOrFamily || "").trim();
+  if (!raw) return false;
+  if (STABLE_LEAGUE_FAMILIES.has(raw)) return true;
+  return STABLE_LEAGUE_FAMILIES.has(leagueNationFamily(raw));
+}
+
+/**
+ * Ny/okänd liga eller saknad tabellkontroll → hårdare gardering tills vi
+ * har grepp om laget/landet igen.
+ */
+export function isUnfamiliarLeagueContext(args: {
+  league?: string | null;
+  hasTable?: boolean;
+  homeComfort?: string | null;
+  awayComfort?: string | null;
+}): boolean {
+  const family = leagueNationFamily(args.league);
+  if (!family || !isStableLeagueFamily(family)) return true;
+  if (args.hasTable === false) return true;
+  if (
+    args.homeComfort === "unknown" &&
+    args.awayComfort === "unknown"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function sameLeagueNation(
   a: string | null | undefined,
   b: string | null | undefined
@@ -691,6 +748,7 @@ export function learningAdjustForMatch(args: {
   }
   const { memory, home, away, league } = args;
   const matchFamily = leagueNationFamily(league);
+  const stableFamily = isStableLeagueFamily(matchFamily);
 
   // Bara lärdomar från samma nation/ligafamilj (PL ≠ Allsvenskan)
   const nationLessons = matchFamily
@@ -700,14 +758,35 @@ export function learningAdjustForMatch(args: {
     memory.lessons.length > 0
       ? nationLessons.length / memory.lessons.length
       : 0;
-  // Global bias bara om tillräckligt med lärdomar i samma nation – annars tona ner
-  const biasScale =
-    !matchFamily ? 0.35 : nationShare >= 0.25 ? 1 : nationShare >= 0.1 ? 0.45 : 0.15;
+  // Kända ligor: låg biasScale så tippraden inte hoppar. Nya länder: måttlig
+  // skala – lyssna, men inte låta en miss skriva om hela spelet.
+  const biasScale = !matchFamily
+    ? 0.25
+    : stableFamily
+      ? nationShare >= 0.25
+        ? 0.32
+        : nationShare >= 0.1
+          ? 0.18
+          : 0.08
+      : nationShare >= 0.25
+        ? 0.5
+        : nationShare >= 0.1
+          ? 0.35
+          : 0.22;
+  const aspectScale = stableFamily ? 0.55 : 0.9;
 
   let d1 = 0;
   let dX = memory.biases.boostX * biasScale;
   let d2 = 0;
   const notes: string[] = [];
+
+  if (!stableFamily) {
+    notes.push(
+      matchFamily
+        ? `Ny liga/land (${matchFamily}) – mer gardering tills vi har kontroll`
+        : "Okänd liga – mer gardering tills vi har kontroll"
+    );
+  }
 
   // Global biases (skalade per nation)
   if (memory.biases.cutShortFavourite > 0) {
@@ -723,7 +802,7 @@ export function learningAdjustForMatch(args: {
     dX += memory.biases.trustOverOdds * 0.3 * biasScale;
   }
   if (
-    biasScale >= 0.45 &&
+    biasScale >= 0.28 &&
     memory.biases.note &&
     (memory.biases.boostX > 0.01 || memory.biases.cutShortFavourite > 0.01)
   ) {
@@ -756,9 +835,9 @@ export function learningAdjustForMatch(args: {
         )?.league;
       if (aspectLeague && !sameLeagueNation(aspectLeague, league)) continue;
     }
-    d1 += aspect.d1;
-    dX += aspect.dX;
-    d2 += aspect.d2;
+    d1 += aspect.d1 * aspectScale;
+    dX += aspect.dX * aspectScale;
+    d2 += aspect.d2 * aspectScale;
     notes.push(aspect.note);
   }
 

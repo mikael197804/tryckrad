@@ -163,6 +163,13 @@ export function matchProbabilities(m: MatchAnalysis): MatchProb {
     else if (s2 >= s1 && s2 >= sX) s2 += 0.1;
   }
 
+  // Ny liga / saknad tabellkontroll → mer X och högre hedgeNeed
+  const unfamiliarContext =
+    m.homeTable.comfort === "unknown" && m.awayTable.comfort === "unknown";
+  if (unfamiliarContext) {
+    sX += 0.05;
+  }
+
   [s1, sX, s2] = normalize3(s1, sX, s2);
 
   const singles: { o: Outcome; p: number }[] = [
@@ -190,12 +197,15 @@ export function matchProbabilities(m: MatchAnalysis): MatchProb {
     (bestSingle === "1" && f1 >= folkMax) ||
     (bestSingle === "X" && fX >= folkMax) ||
     (bestSingle === "2" && f2 >= folkMax);
+  // Okänd liga/tabell: lita mindre på folkets “tydliga” favorit
   const folkHedgeCut =
-    folkAligned && folkMax >= 0.55
-      ? folkMax >= 0.62
-        ? 0.22
-        : 0.14
-      : 0;
+    unfamiliarContext
+      ? 0
+      : folkAligned && folkMax >= 0.55
+        ? folkMax >= 0.62
+          ? 0.22
+          : 0.14
+        : 0;
 
   // Behöver gardering om enkel är svag eller halv ger stor lyft
   // Högre ribba → fler halv på de matcher som brukar bli "2 fel"
@@ -204,7 +214,8 @@ export function matchProbabilities(m: MatchAnalysis): MatchProb {
     1 - bestSingleP + Math.max(0, bestHalfP - bestSingleP) * 0.95 +
       (bestSingleP < 0.66 ? 0.08 : 0) +
       (bestSingleP < 0.58 ? 0.1 : 0) +
-      (m.tipOpenMatch ? 0.42 : 0) -
+      (m.tipOpenMatch ? 0.42 : 0) +
+      (unfamiliarContext ? 0.18 : 0) -
       folkHedgeCut
   );
 
