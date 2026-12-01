@@ -7963,11 +7963,13 @@ export default function App() {
                       ? "M-system + R14"
                       : isStrykFamily(product)
                         ? "Systemspel (6) · R 4-4-144"
-                        : "System 48–720 kr"}
+                        : product === "powerplay" || product === "topptipset"
+                          ? "System 48–720 kr (+ 729 vid 2 bankspikar)"
+                          : "System 48–720 kr"}
                   </h2>
                   <p className="panel-lead">
                     {product === "powerplay" || product === "topptipset"
-                      ? "48 kr är ett säkerhetssystem: gardering där det skakar, enkel bara vid stark odds/folk-konsensus. Siffran ~% är uppskattad chans till 8 rätt – inte garanti. "
+                      ? "48/192 orörda. 729 kr dyker upp bara när två matcher klarar bankribban (folk/odds/belastning/vila/liga) – då 2 enklar + 6 hel. Ingen garanti. "
                       : isStrykFamily(product)
                         ? "Sex systemspel: matematiska kuponger plus reducerat R 4-4-144 (4 hel · 4 halv · 5 spik, garanti 12 rätt om tecknen sitter). "
                         : product === "maltipset"

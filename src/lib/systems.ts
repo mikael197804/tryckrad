@@ -16,6 +16,9 @@ import type {
 
 const MIN_COST = 48;
 const MAX_COST = 720;
+/** PP/Topp: 2 bankspikar + 6 hel = 3^6 = 729 kr (utanför vanliga 48–720). */
+export const BANKER_729_COST_KR = 729;
+const BANKER_729_MATCHES = 8;
 
 /** Valid combination counts for 1 kr/rad with only halv (2) and hel (3). */
 const TARGET_COSTS = [
@@ -751,6 +754,225 @@ export function buildRSystem44144(
   };
 }
 
+/**
+ * Bankkvalitet för PP/Topp-spikar: väger konsensus, folk, belastning,
+ * vila, tipOpen, okänd liga – utan att ändra 48/192-analysen.
+ * Högre = säkrare enkel för 729-systemet.
+ */
+export function bankerQuality(m: MatchAnalysis): {
+  score: number;
+  pass: boolean;
+  reasons: string[];
+} {
+  const pr = matchProbabilities(m);
+  const reasons: string[] = [];
+  let score = pr.bestSingleP * 100;
+  let pass = true;
+
+  const unfamiliar =
+    m.homeTable.comfort === "unknown" && m.awayTable.comfort === "unknown";
+  if (unfamiliar) {
+    score -= 18;
+    pass = false;
+    reasons.push("okänd liga/tabell");
+  }
+  if (m.tipOpenMatch) {
+    score -= 28;
+    pass = false;
+    reasons.push("öppet kort (nyckelspelare/tips)");
+  }
+  if (m.homeFatigue.level === "high" || m.awayFatigue.level === "high") {
+    score -= 14;
+    pass = false;
+    reasons.push("hög belastning");
+  } else if (
+    m.homeFatigue.level === "medium" ||
+    m.awayFatigue.level === "medium"
+  ) {
+    score -= 6;
+    reasons.push("medel belastning");
+  }
+  if (m.homeRest.level === "likely" || m.awayRest.level === "likely") {
+    score -= 10;
+    pass = false;
+    reasons.push("viloläge / rotation");
+  }
+  if (pr.bestSingleP < 0.68) {
+    score -= 12;
+    pass = false;
+    reasons.push(`svag enkel (~${Math.round(pr.bestSingleP * 100)}%)`);
+  } else if (pr.bestSingleP >= 0.74) {
+    score += 8;
+    reasons.push(`stark enkel (~${Math.round(pr.bestSingleP * 100)}%)`);
+  }
+  if (pr.hedgeNeed > 0.4) {
+    score -= 10;
+    pass = false;
+    reasons.push("högt garderingsbehov");
+  } else if (pr.hedgeNeed < 0.22) {
+    score += 6;
+  }
+
+  const fSum = Math.max(
+    m.svenskaFolket.one + m.svenskaFolket.x + m.svenskaFolket.two,
+    0.01
+  );
+  const folk =
+    pr.bestSingle === "1"
+      ? m.svenskaFolket.one / fSum
+      : pr.bestSingle === "X"
+        ? m.svenskaFolket.x / fSum
+        : m.svenskaFolket.two / fSum;
+  if (folk >= 0.55) {
+    score += 5;
+    reasons.push(`folk ${Math.round(folk * 100)}%`);
+  } else if (folk < 0.42) {
+    score -= 8;
+    pass = false;
+    reasons.push("folk emot / splittrat");
+  }
+
+  const o =
+    pr.bestSingle === "1"
+      ? m.odds.one
+      : pr.bestSingle === "X"
+        ? m.odds.x
+        : m.odds.two;
+  if (o != null && o > 1 && o <= 1.55) {
+    score += 4;
+    reasons.push(`kort odds ${o.toFixed(2)}`);
+  } else if (o != null && o >= 2.2) {
+    score -= 6;
+    reasons.push(`lång enkel @ ${o.toFixed(2)}`);
+  }
+
+  if (
+    m.homeTable.rankGapToOpponent != null &&
+    m.homeTable.rankGapToOpponent <= 2
+  ) {
+    score -= 5;
+    reasons.push("jämn tabell");
+  }
+
+  return { score, pass, reasons };
+}
+
+/**
+ * 729 kr för PP/Topp: exakt 2 enklar (bästa bankerna) + 6 hel.
+ * Skapas bara när minst 2 matcher klarar bankribban – annars null
+ * (vi tvingar inte spikar på skakiga omgångar).
+ */
+function build729BankerSystem(
+  matches: MatchAnalysis[],
+  opts: { product?: string; netSale?: string | null; rowPrice?: number } = {}
+): GeneratedSystem | null {
+  if (matches.length !== BANKER_729_MATCHES) return null;
+
+  const ranked = matches
+    .map((m, i) => {
+      const q = bankerQuality(m);
+      const pr = matchProbabilities(m);
+      return { m, i, q, pr };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.q.pass) - Number(a.q.pass) ||
+        b.q.score - a.q.score ||
+        b.pr.bestSingleP - a.pr.bestSingleP
+    );
+
+  const bankers = ranked.filter((x) => x.q.pass).slice(0, 2);
+  if (bankers.length < 2) return null;
+
+  const bankerIdx = new Set(bankers.map((b) => b.i));
+  const plan: CoverPlan[] = matches.map((_, i) =>
+    bankerIdx.has(i) ? "enkel" : "hel"
+  );
+  let picks = makePicks(matches, plan);
+
+  // Lås banktecken till probability-enkel (skydda mot utdelningslyft)
+  picks = picks.map((p, i) => {
+    if (!bankerIdx.has(i)) return p;
+    const pr = matchProbabilities(matches[i]!);
+    const b = bankers.find((x) => x.i === i)!;
+    return {
+      ...p,
+      outcomes: [pr.bestSingle],
+      cover: "enkel" as const,
+      reason: `bankspik ${pr.bestSingle} (~${Math.round(pr.bestSingleP * 100)}%) · ${b.q.reasons.slice(0, 3).join(", ")} – ${matches[i]!.pickReason}`,
+      undecided: false,
+      undecidedNote: undefined,
+    };
+  });
+
+  const cost = rowCost(picks);
+  if (cost !== BANKER_729_COST_KR) return null;
+
+  const product = opts.product || "powerplay";
+  const rowPrice = opts.rowPrice ?? 1;
+  // Skydda bankspikar: lyft får röra helgarderingar, inte banktecken
+  const lifted = liftPicksTowardMinPayout({
+    product,
+    matches,
+    picks,
+    netSale: opts.netSale ?? null,
+    rowPrice,
+    protectHitRate: true,
+    outcomeScore: (m, o) => {
+      const pr = matchProbabilities(m);
+      return o === "1" ? pr.p1 : o === "X" ? pr.pX : pr.p2;
+    },
+  });
+  const finalPicks = lifted.picks.map((p, i) =>
+    bankerIdx.has(i) ? picks[i]! : p
+  );
+  const payout = liftPicksTowardMinPayout({
+    product,
+    matches,
+    picks: finalPicks,
+    netSale: opts.netSale ?? null,
+    rowPrice,
+    protectHitRate: true,
+    outcomeScore: (m, o) => {
+      const pr = matchProbabilities(m);
+      return o === "1" ? pr.p1 : o === "X" ? pr.pX : pr.p2;
+    },
+  }).estimate;
+
+  const hitPct = estimateSystemHitPct(matches, plan);
+  const winPct = estimateWinPct(matches, plan);
+  const labels = bankers
+    .map(
+      (b) =>
+        `${b.m.eventNumber} ${b.pr.bestSingle} (~${Math.round(b.pr.bestSingleP * 100)}%)`
+    )
+    .join(", ");
+  const floorKr = payout.minKr ?? minPayoutForProduct(product);
+  const payoutLabel = payout.meetsMin
+    ? `Golv ${floorKr.toLocaleString("sv-SE")} kr · spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr`
+    : `Spann ~${payout.lowKr.toLocaleString("sv-SE")}–${payout.highKr.toLocaleString("sv-SE")} kr (under golvet ${floorKr.toLocaleString("sv-SE")})`;
+
+  return {
+    name: `2 bankspikar ${BANKER_729_COST_KR} kr`,
+    costKr: BANKER_729_COST_KR,
+    rows: BANKER_729_COST_KR,
+    picks: finalPicks,
+    summary: `729 kr = 2 bankspikar + 6 hel. Spikar: ${labels}. Alla aspekter vägda (folk/odds/belastning/vila/tipOpen/liga) – visas bara när två matcher klarar ribban. 48/192 orörda. Helträff ~${String(hitPct).replace(".", ",")}%. ${payoutLabel}.`,
+    risk: riskFromHitPct(winPct, BANKER_729_COST_KR),
+    kind: "1x2",
+    estimatedHitPct: hitPct,
+    estimatedWinPct: winPct,
+    undecidedEventNumbers: finalPicks
+      .filter((p) => p.undecided)
+      .map((p) => p.eventNumber),
+    estimatedMaxPayoutKr: payout.highKr,
+    estimatedLowPayoutKr: payout.lowKr,
+    payoutMinKr: payout.minKr,
+    payoutMeetsMin: payout.meetsMin,
+    payoutNote: payout.note,
+  };
+}
+
 function buildSystemForCost(
   matches: MatchAnalysis[],
   target: number,
@@ -925,6 +1147,18 @@ export function generateSystems(
     }
   }
 
+  // PP/Topp: 729 kr med 2 bankspikar – bara om två matcher klarar alla aspekter
+  const isPpTopp =
+    opts.product === "powerplay" || opts.product === "topptipset";
+  if (
+    isPpTopp &&
+    matches.length === BANKER_729_MATCHES &&
+    !systems.some((s) => s.costKr === BANKER_729_COST_KR)
+  ) {
+    const banker729 = build729BankerSystem(matches, payoutOpts);
+    if (banker729) systems.push(banker729);
+  }
+
   // Stryk/Europa: R 4-4-144 som sjätte systemspel
   if (isStryk) {
     const r44 = buildRSystem44144(matches, {
@@ -968,6 +1202,10 @@ export function generateSystems(
     if (a.costKr === DAILY_SYSTEM_COST_KR && b.costKr !== DAILY_SYSTEM_COST_KR)
       return -1;
     if (b.costKr === DAILY_SYSTEM_COST_KR && a.costKr !== DAILY_SYSTEM_COST_KR)
+      return 1;
+    if (a.costKr === BANKER_729_COST_KR && b.costKr !== BANKER_729_COST_KR)
+      return -1;
+    if (b.costKr === BANKER_729_COST_KR && a.costKr !== BANKER_729_COST_KR)
       return 1;
     if (a.kind === "r" && b.kind !== "r") return -1;
     if (b.kind === "r" && a.kind !== "r") return 1;
