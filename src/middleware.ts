@@ -3,7 +3,7 @@ import {
   SESSION_COOKIE,
   verifySessionToken,
 } from "./lib/auth/session";
-import { isOwnerSession } from "./lib/auth/owner";
+import { isOwnerSession, SITE_LOCKED_TO_OWNER } from "./lib/auth/owner";
 import { isSwedenAllowed, requestCountry } from "./lib/geo";
 
 export const config = {
@@ -81,11 +81,11 @@ export async function middleware(req: NextRequest) {
   }
 
   if (isPublicPath(pathname)) {
-    // Redan inloggad → skicka hem från login
+    // Redan inloggad → skicka hem från login (bara ägare i privat läge)
     if (pathname === "/login") {
       const token = req.cookies.get(SESSION_COOKIE)?.value;
       const session = await verifySessionToken(token);
-      if (session) {
+      if (session && (!SITE_LOCKED_TO_OWNER || isOwnerSession(session))) {
         return NextResponse.redirect(new URL("/", req.url));
       }
     }
@@ -100,6 +100,19 @@ export async function middleware(req: NextRequest) {
       return NextResponse.json(
         { error: "Inloggning krävs" },
         { status: 401 }
+      );
+    }
+    const login = new URL("/login", req.url);
+    login.searchParams.set("next", pathname);
+    return NextResponse.redirect(login);
+  }
+
+  // Privat läge: bara Mikael får in på sajten
+  if (SITE_LOCKED_TO_OWNER && !isOwnerSession(session)) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { error: "Sidan är låst – endast Mikael har access" },
+        { status: 403 }
       );
     }
     const login = new URL("/login", req.url);

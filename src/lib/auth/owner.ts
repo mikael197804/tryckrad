@@ -7,6 +7,9 @@ import type { AppUser, SessionPayload } from "./types";
 export const OWNER_ID = "usr_mikael";
 export const OWNER_NAME = "Mikael";
 
+/** Hela sajten låst till Mikael – ingen inbjuden kan logga in eller titta. */
+export const SITE_LOCKED_TO_OWNER = true;
+
 export function isOwnerUser(
   user: Pick<AppUser, "id" | "name"> | null | undefined
 ): boolean {

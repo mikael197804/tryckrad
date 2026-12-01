@@ -10,7 +10,7 @@ import {
   clientIpFromHeaders,
   recordVisit,
 } from "../../../../lib/auth/visits";
-import { isOwnerUser } from "../../../../lib/auth/owner";
+import { isOwnerUser, SITE_LOCKED_TO_OWNER } from "../../../../lib/auth/owner";
 import { hasPaidAccess } from "../../../../lib/auth/ledger";
 
 export const runtime = "nodejs";
@@ -49,6 +49,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "Fel namn eller lösenord" },
       { status: 401 }
+    );
+  }
+
+  if (SITE_LOCKED_TO_OWNER && !isOwnerUser(user)) {
+    await recordVisit({
+      ip,
+      userName: user.name,
+      userId: user.id,
+      path: "/login",
+      kind: "login_fail",
+      userAgent: ua,
+    });
+    return NextResponse.json(
+      {
+        error: "Sidan är låst – endast Mikael kan logga in just nu.",
+        code: "owner_only",
+      },
+      { status: 403 }
     );
   }
 
