@@ -5542,314 +5542,273 @@ function HistoryView({
 }
 
 function Hockey9View({ tip }: { tip: OddsetDayTip }) {
-  const picksHockey = tip.picksHockey1x2 ?? 9;
+  /** Samma sidlayout som Powerplay/Topptipset – inte Oddset. */
   const coupon = tip.hockey9Coupon;
   const bundle = tip.hockey9Bundle;
+  const matches = bundle?.matches || [];
   const systems = bundle?.systems || [];
   const [selectedSystem, setSelectedSystem] = useState(0);
   const system =
     systems[Math.min(selectedSystem, Math.max(0, systems.length - 1))] || null;
-  const tracked = (tip.tracked || []).filter(
-    (t) => t.sport === "hockey" || (t.market === "1x2" && /hockey/i.test(t.league || ""))
-  );
-  const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
-  // Officiell kupong: behåll 1X2-Tipset-ordning (1–9). Annars avsparkstid.
-  const orderedPicks = coupon
-    ? [...(tip.selectedHockey1x2 || [])].sort(
-        (a, b) =>
-          (a.couponEventNumber || 0) - (b.couponEventNumber || 0) ||
-          new Date(a.kickoff).getTime() - new Date(b.kickoff).getTime()
-      )
-    : sortOddsetByKickoff(tip.selectedHockey1x2 || []);
-  // Officiell kupong: visa hela raden 1–9 (som Powerplay). Fallback: bara öppna.
-  const picksHockey1x2 = coupon
-    ? orderedPicks
-    : filterOpenOddsetTips(orderedPicks, trackedByKey);
-  const settledCount = tracked.filter(
-    (x) => x.outcome === "won" || x.outcome === "lost"
-  ).length;
-  const won = tracked.filter((x) => x.outcome === "won").length;
-  const lost = tracked.filter((x) => x.outcome === "lost").length;
-  const stopLabel = coupon?.openTo
-    ? new Date(coupon.openTo).toLocaleString("sv-SE", {
-        timeZone: "Europe/Stockholm",
-        weekday: "short",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : null;
-  /** Rak tipprad = ett tecken per match (ej systemets 1X/12). */
-  const tipStripPicks =
-    bundle?.matches?.length
-      ? bundle.matches.map((m) => ({
-          key: `m-${m.eventNumber}`,
-          num: m.eventNumber,
-          label: (m.pick[0] || "–") as string,
-        }))
-      : picksHockey1x2.map((c, i) => ({
-          key: oddsetTrackKey(c),
-          num: c.couponEventNumber || i + 1,
-          label: (c.pick1x2 || c.pickCover?.[0] || "–") as string,
-        }));
+  const rowPrice = bundle?.rowPrice ?? coupon?.stakePerRowKr ?? 1;
+  const playing =
+    !!coupon &&
+    Number.isFinite(Date.parse(coupon.openTo)) &&
+    Date.parse(coupon.openTo) <= Date.now();
+  const helgarderingar = system
+    ? system.picks.filter((p) => p.outcomes.length >= 3).length
+    : 0;
+  const halvgarderingar = system
+    ? system.picks.filter((p) => p.outcomes.length === 2).length
+    : 0;
+  const alerts = tip.hockeyAlerts;
+
+  if (!coupon || matches.length < 7) {
+    return (
+      <div className="rise">
+        <section className="panel">
+          <h2>Hockey 9</h2>
+          <p className="panel-lead">
+            Ingen officiell 1X2-Tipset-kupong just nu. Öppna igen när nästa
+            omgång publicerats (samma flöde som Powerplay).
+          </p>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="rise">
       <section className="panel">
-        <h2>Hockey 9 · 1X2-Tipset</h2>
-        <p className="panel-lead">
-          Officiell kupong med <strong>{picksHockey} matcher</strong>, samma
-          upplägg som Powerplay: tipprad, radfördelning och system 48–720 kr.
-          {tracked.length > 0 ? ` · perioden: ${won} rätt / ${lost} fel` : ""}
-          {(() => {
-            const cum = loadResultStats().byProduct.hockey_1x2;
-            if (!cum || cum.won + cum.lost === 0) return "";
-            return ` · totalt ${cum.won}R/${cum.lost}F`;
-          })()}
-        </p>
-        {coupon ? (
-          <ul className="alert-list table-alerts">
-            <li>
-              {coupon.roundId ? `#${coupon.roundId}` : "Kupong"}
-              {stopLabel
-                ? ` · spelstopp ${stopLabel}${
-                    Date.parse(coupon.openTo) <= Date.now() ? " · spelas nu" : ""
-                  }`
-                : ""}
-            </li>
-            {coupon.estimatedJackpotKr != null && (
-              <li>
-                Uppskattad 9-rättspott{" "}
-                {Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")}{" "}
-                kr
-              </li>
-            )}
-            {coupon.turnoverKr != null && (
-              <li>
-                Omsättning{" "}
-                {Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr
-              </li>
-            )}
-            <li>
-              Rättningsmall under <strong>Mallar</strong> (8/9 rätt)
-              {tip.hockey9EstimatedPayoutKr != null
-                ? ` · system ~${Math.round(tip.hockey9EstimatedPayoutKr).toLocaleString("sv-SE")} kr`
-                : ""}
-            </li>
-          </ul>
-        ) : (
-          <ul className="alert-list table-alerts">
-            <li>
-              Officiell 1X2-Tipset-kupong saknas just nu – fallback till
-              Oddset-urval.
-            </li>
-          </ul>
-        )}
-
-        {tipStripPicks.length > 0 ? (
-          <div className="tip-strip" aria-label="Hockey 9 tipprad">
-            <strong>Tipprad</strong>
-            <div className="tip-strip-picks">
-              {tipStripPicks.map((p) => (
-                <span key={p.key} className="tip-strip-pick">
-                  <em>{p.num}</em>
-                  {p.label}
-                </span>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <p className="panel-lead" style={{ marginTop: "0.75rem" }}>
-            Tippraden saknas just nu – ingen 1X2-Tipset-kupong eller öppna
-            matcher.
-          </p>
-        )}
-      </section>
-
-      {systems.length > 0 && (
-        <section className="panel panel-systems">
-          <h2>System 48–720 kr · Hockey 9</h2>
-          <p className="panel-lead">
-            Tippraden ovan är den raka 1/X/2-linjen. Systemen nedan garderar
-            där det skakar (som Powerplay). 48 kr = säkerhetssystem. ~% är
-            uppskattad chans till 9 rätt. Utdelning via omsättning × 80 % /
-            vinnarrader. Radpris{" "}
-            {String(bundle?.rowPrice ?? 1).replace(".", ",")} kr.
-          </p>
-          <div className="system-switch">
-            {systems.map((s, i) => (
-              <button
-                key={s.name}
-                type="button"
-                className={`system-btn ${selectedSystem === i ? "active" : ""}`}
-                onClick={() => setSelectedSystem(i)}
-              >
-                {String(s.costKr).replace(".", ",")} kr
-                {s.estimatedWinPct != null
-                  ? ` · ~${String(s.estimatedWinPct).replace(".", ",")}%`
-                  : ""}
-              </button>
-            ))}
-          </div>
-          {system && (
-            <CouponView
-              system={system}
-              product="hockey9"
-              rowPrice={bundle?.rowPrice ?? 1}
-            />
-          )}
-        </section>
-      )}
-
-      <section className="panel">
-        <h2>
-          Matcher & tipsläge ·{" "}
-          {bundle?.matches?.length || picksHockey1x2.length}/{picksHockey}
+        <h2 className="hockey9-title">
+          Hockey <span>9</span>
         </h2>
         <p className="panel-lead">
-          {coupon
-            ? "Samma kupongvy som Powerplay: tipptecken 1/X/2 och radfördelning (folkstreck) per match i 1X2-Tipset-ordning."
-            : "Tipprad med Powerplay-lager (målblock, oddsryck, tabell/vila)."}
+          {playing ? "Spelas nu" : "Öppen omgång"} ·{" "}
+          {fmtCloseLabel(coupon.openTo)} · #{coupon.roundId} ·{" "}
+          {matches.length} matcher
+          {playing ? " · stängd" : ` · stänger ${fmtTime(coupon.openTo)}`}
+          {coupon.turnoverKr != null
+            ? ` · omsättning ${Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr`
+            : ""}
         </p>
-        {tip.hockeyAlerts &&
-          (tip.hockeyAlerts.fatigueAlerts.length > 0 ||
-            tip.hockeyAlerts.tableAlerts.length > 0 ||
-            tip.hockeyAlerts.restAlerts.length > 0 ||
-            tip.hockeyAlerts.goalAlerts.length > 0 ||
-            tip.hockeyAlerts.valueAlerts.length > 0) && (
-            <div className="oddset-hockey-alerts">
-              {tip.hockeyAlerts.fatigueAlerts.length > 0 && (
-                <>
-                  <h3>Matchbelastning</h3>
-                  <ul className="alert-list table-alerts">
-                    {tip.hockeyAlerts.fatigueAlerts.slice(0, 8).map((a) => (
-                      <li key={`hf-${a}`}>{a}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {tip.hockeyAlerts.tableAlerts.length > 0 && (
-                <>
-                  <h3>Tabell & poängställning</h3>
-                  <ul className="alert-list table-alerts">
-                    {tip.hockeyAlerts.tableAlerts.slice(0, 8).map((a) => (
-                      <li key={`ht-${a}`}>{a}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {tip.hockeyAlerts.restAlerts.length > 0 && (
-                <>
-                  <h3>Vila</h3>
-                  <ul className="alert-list table-alerts">
-                    {tip.hockeyAlerts.restAlerts.slice(0, 8).map((a) => (
-                      <li key={`hr-${a}`}>{a}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {tip.hockeyAlerts.goalAlerts.length > 0 && (
-                <>
-                  <h3>Mål per match</h3>
-                  <ul className="alert-list table-alerts">
-                    {tip.hockeyAlerts.goalAlerts.slice(0, 8).map((a) => (
-                      <li key={`hg-${a}`}>{a}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              {tip.hockeyAlerts.valueAlerts.length > 0 && (
-                <>
-                  <h3>Överodds & 1X2</h3>
-                  <ul className="alert-list table-alerts">
-                    {tip.hockeyAlerts.valueAlerts.slice(0, 8).map((a) => (
-                      <li key={`hv-${a}`}>{a}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
+        <div className="hockey9-stats">
+          {coupon.estimatedJackpotKr != null && (
+            <div>
+              <span>Uppskattad 9-rättspott</span>
+              <strong>
+                {Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")}{" "}
+                kr
+              </strong>
             </div>
           )}
-        {bundle?.matches?.length ? (
-          <div className="match-cards">
-            {bundle.matches.map((m) => {
-              const sysPick = system?.picks.find(
-                (p) => p.eventNumber === m.eventNumber
-              );
-              const folkPct = (o: Outcome) =>
-                o === "1"
-                  ? m.svenskaFolket.one
-                  : o === "X"
-                    ? m.svenskaFolket.x
-                    : m.svenskaFolket.two;
-              return (
-                <article className="match-card" key={m.eventNumber}>
-                  <div className="match-card-top">
-                    <span className="match-num">{m.eventNumber}</span>
-                    <div>
-                      <strong>{m.description}</strong>
-                      <div className="reason">{fmtTime(m.matchStart)}</div>
-                    </div>
-                    <div
-                      className="hockey9-1x2"
-                      aria-label="Tipprad och radfördelning"
-                    >
-                      {(["1", "X", "2"] as Outcome[]).map((o) => (
-                        <div key={o} className="hockey9-1x2-col">
-                          <span
-                            className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
-                          >
-                            {o}
-                          </span>
-                          <em>{folkPct(o)}%</em>
-                        </div>
-                      ))}
-                      <span className="hockey9-radford">Radfördelning</span>
-                    </div>
-                  </div>
-                  <div className="match-card-meta">
-                    <span className="odds">
-                      Odds{" "}
-                      <Odds1x2Marked odds={m.odds} valueOdds={m.valueOdds} />
-                    </span>
-                    {sysPick && sysPick.outcomes.length > 1 && (
-                      <span className="odds">
-                        System {system?.costKr} kr: {sysPick.outcomes.join("")}
-                      </span>
-                    )}
-                  </div>
-                  <p className="reason" style={{ margin: "0.35rem 0 0" }}>
-                    {m.pickReason}
-                  </p>
-                </article>
-              );
-            })}
+          {coupon.turnoverKr != null && (
+            <div>
+              <span>Omsättning</span>
+              <strong>
+                {Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr
+              </strong>
+            </div>
+          )}
+          <div>
+            <span>Spelstopp</span>
+            <strong>
+              {playing ? "Stängd · spelas" : fmtTime(coupon.openTo)}
+            </strong>
           </div>
-        ) : picksHockey1x2.length === 0 ? (
-          <p className="panel-lead">Ingen Hockey 9-kupong just nu.</p>
-        ) : (
-          <div className="match-cards">
-            {picksHockey1x2.map((c, i) => (
-              <OddsetPickCard
-                key={oddsetTrackKey(c)}
-                c={c}
-                index={c.couponEventNumber || i + 1}
-                tracked={trackedByKey.get(oddsetTrackKey(c))}
-              />
+        </div>
+
+        <div className="tip-strip" aria-label="Tipprad">
+          <strong>Tipprad</strong>
+          <div className="tip-strip-picks">
+            {matches.map((m) => (
+              <span key={m.eventNumber} className="tip-strip-pick">
+                <em>{m.eventNumber}</em>
+                {m.pick[0] || "–"}
+              </span>
             ))}
+          </div>
+        </div>
+
+        {(alerts?.fatigueAlerts.length ?? 0) > 0 && (
+          <>
+            <h2 style={{ fontSize: "1.05rem" }}>Matchbelastning</h2>
+            <ul className="alert-list">
+              {alerts!.fatigueAlerts.slice(0, 8).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {(alerts?.tableAlerts.length ?? 0) > 0 && (
+          <>
+            <h2 style={{ fontSize: "1.05rem" }}>Tabell & poängställning</h2>
+            <ul className="alert-list table-alerts">
+              {alerts!.tableAlerts.slice(0, 8).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {(alerts?.restAlerts.length ?? 0) > 0 && (
+          <>
+            <h2 style={{ fontSize: "1.05rem" }}>Vila inför viktigare match</h2>
+            <ul className="alert-list rest-alerts">
+              {alerts!.restAlerts.slice(0, 8).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {(alerts?.goalAlerts.length ?? 0) > 0 && (
+          <>
+            <h2 style={{ fontSize: "1.05rem" }}>Mål per match</h2>
+            <ul className="alert-list goal-alerts">
+              {alerts!.goalAlerts.slice(0, 8).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {(alerts?.valueAlerts.length ?? 0) > 0 && (
+          <div id="analysis-tips">
+            <h2 style={{ fontSize: "1.05rem" }}>Överodds & 1X2-tips</h2>
+            <ul className="alert-list table-alerts">
+              {alerts!.valueAlerts.slice(0, 8).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
           </div>
         )}
       </section>
 
-      {settledCount > 0 && (
+      <div className="grid-2 mobile-stack">
+        <section className="panel panel-systems">
+          <h2>System 48–720 kr</h2>
+          <p className="panel-lead">
+            48 kr är ett säkerhetssystem: gardering där det skakar, enkel bara
+            vid stark odds/folk-konsensus. Siffran ~% är uppskattad chans till 9
+            rätt – inte garanti. Utdelning via omsättning × 80 % / vinnarrader.
+            Golv minst 3 000 kr. Rättningsmall under <strong>Mallar</strong>.
+            Kostnad = antal kombinationer ×{" "}
+            {String(rowPrice).replace(".", ",")} kr.
+          </p>
+          {systems.length > 0 ? (
+            <>
+              <div className="system-switch">
+                {systems.map((s, i) => (
+                  <button
+                    key={s.name}
+                    type="button"
+                    className={`system-btn ${selectedSystem === i ? "active" : ""}`}
+                    onClick={() => setSelectedSystem(i)}
+                  >
+                    {String(s.costKr).replace(".", ",")} kr
+                    {s.estimatedWinPct != null
+                      ? ` · ~${String(s.estimatedWinPct).replace(".", ",")}%`
+                      : ""}
+                  </button>
+                ))}
+              </div>
+              {system && (
+                <CouponView
+                  system={system}
+                  product="hockey9"
+                  rowPrice={rowPrice}
+                />
+              )}
+            </>
+          ) : (
+            <p className="panel-lead">Inga system just nu.</p>
+          )}
+        </section>
+
         <section className="panel">
-          <p className="panel-lead" style={{ margin: 0 }}>
-            {settledCount} avgjorda tipp
-            {settledCount === 1 ? "" : "ar"} syns under{" "}
-            <strong>Resultat → Hockey 9</strong>
-            {won + lost > 0 ? ` (${won} rätt / ${lost} fel)` : ""}.
+          <h2>Summering</h2>
+          <ul className="alert-list table-alerts">
+            <li>Helgarderingar {helgarderingar}</li>
+            <li>Halvgarderingar {halvgarderingar}</li>
+            <li>Radpris {String(rowPrice).replace(".", ",")} kr</li>
+            <li>
+              Tipprad (rak linje){" "}
+              {matches.map((m) => m.pick[0] || "–").join(" ")}
+            </li>
+          </ul>
+          <p className="panel-lead">
+            Tippraden är den raka 1/X/2-linjen. Systemkupongen till vänster
+            garderar som på Powerplay.
           </p>
         </section>
-      )}
+      </div>
+
+      <section className="panel">
+        <h2>Matcher & tipsläge</h2>
+        <p className="panel-lead">
+          Baserat på odds, radfördelning (1X2-Tipset), tabelläge, vila och
+          schema. Garderingar läggs där osäkerhet är högst.
+        </p>
+        <div className="match-cards">
+          {matches.map((m) => {
+            const undecided = system?.undecidedEventNumbers?.includes(
+              m.eventNumber
+            );
+            const folkPct = (o: Outcome) =>
+              o === "1"
+                ? m.svenskaFolket.one
+                : o === "X"
+                  ? m.svenskaFolket.x
+                  : m.svenskaFolket.two;
+            return (
+              <article
+                className={`match-card ${undecided ? "undecided-match" : ""}`}
+                key={m.eventNumber}
+              >
+                <div className="match-card-top">
+                  <span className="match-num">{m.eventNumber}</span>
+                  <div>
+                    <strong>
+                      {m.home.name} – {m.away.name}
+                      {undecided && (
+                        <span className="undecided-tag"> Kan inte avgöras</span>
+                      )}
+                    </strong>
+                    <div className="reason">{fmtTime(m.matchStart)}</div>
+                  </div>
+                  <div
+                    className="hockey9-1x2"
+                    aria-label="1X2 med radfördelning"
+                  >
+                    <span className="hockey9-radford">Radfördelning</span>
+                    {(["1", "X", "2"] as Outcome[]).map((o) => (
+                      <div key={o} className="hockey9-1x2-col">
+                        <span
+                          className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
+                        >
+                          {o}
+                        </span>
+                        <em>{folkPct(o)}%</em>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="match-card-meta">
+                  <span className="odds">
+                    Odds{" "}
+                    <Odds1x2Marked odds={m.odds} valueOdds={m.valueOdds} />
+                  </span>
+                  <span className="odds">
+                    Folk {m.svenskaFolket.one}-{m.svenskaFolket.x}-
+                    {m.svenskaFolket.two}
+                  </span>
+                </div>
+                <p className="reason" style={{ margin: "0.35rem 0 0" }}>
+                  {m.pickReason}
+                </p>
+              </article>
+            );
+          })}
+        </div>
+      </section>
 
       <p className="disclaimer">{tip.disclaimer}</p>
     </div>

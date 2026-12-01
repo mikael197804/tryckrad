@@ -1598,6 +1598,44 @@ a.product-btn:hover {
   gap: 0.35rem;
 }
 
+.hockey9-title {
+  font-family: var(--font-display);
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin: 0 0 0.35rem;
+}
+.hockey9-title span {
+  color: var(--accent);
+  margin-left: 0.15rem;
+}
+.hockey9-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0.85rem 0 1rem;
+}
+.hockey9-stats > div {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  padding: 0.55rem 0.65rem;
+}
+.hockey9-stats span {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-bottom: 0.2rem;
+}
+.hockey9-stats strong {
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .hockey9-stats {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Hockey 9 / 1X2-Tipset: tipptecken + radfördelning under varje 1/X/2 */
 .hockey9-1x2 {
   display: grid;
