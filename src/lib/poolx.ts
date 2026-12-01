@@ -297,12 +297,21 @@ function stockholmHour(iso: string): number {
  * Föredra europeisk kvällskupong (som Powerplay) framför NHL-nattomgång.
  * Högre poäng = bättre default för tippraden.
  */
+function fixtureStillLive(status: string): boolean {
+  const s = status.toUpperCase();
+  return !["FINISHED", "SETTLED", "CANCELLED", "CANCELED", "ABANDONED"].includes(
+    s
+  );
+}
+
 export function hockey9RoundPreference(r: PoolxHockey9Round): number {
   const euroRe =
-    /fr[oö]lunda|skellefte|jukurit|hpk|esbjerg|aalborg|davos|fribourg|mannheim|herlev|odense|kitzb|zeller|asiago|s[oø]nderjysk|rungsted|gherd|aik|nybro|bj[oö]rkl[oö]ven|malm[oö]|lule[aå]|v[aä]xj[oö]|timr[aå]|link[oö]ping|f[aä]rjestad|[oö]rebro|hv\s*71|djurg|lausanne|bern|zug|geneva|tps|tappara|hifk|ilves|k[aä]rp[aä]t|kalpa|assat|saipa|pelicans|k[oö]lner|haie|r[oö]gle|lakers|scl|langnau|ambri|lugano|zurich|zsc|davos|biel|fribourg|gotteron|gotte/i;
+    /fr[oö]lunda|skellefte|jukurit|hpk|esbjerg|aalborg|davos|fribourg|mannheim|herlev|odense|kitzb|zeller|asiago|s[oø]nderjysk|rungsted|gherd|aik|nybro|bj[oö]rkl[oö]ven|malm[oö]|lule[aå]|v[aä]xj[oö]|timr[aå]|link[oö]ping|f[aä]rjestad|[oö]rebro|hv\s*71|djurg|lausanne|bern|zug|geneva|tps|tappara|hifk|ilves|k[aä]rp[aä]t|kalpa|assat|saipa|pelicans|k[oö]lner|haie|r[oö]gle|lakers|scl|langnau|ambri|lugano|zurich|zsc|davos|biel|fribourg|gotteron|gotte|eisbaren|pardubice|herning|frederikshavn|visby|karlskoga|almtuna|oskarshamn|v[aä]ster[aå]s|s[oö]dert[aä]lje|[oö]stersund|kalmar|modo/i;
   const nhlRe =
     /detroit|calgary|boston|edmonton|anaheim|vegas|islanders|devils|capitals|bruins|oilers|kraken|ducks|kings|flames|panthers|canucks|sharks|avalanche|sabres|stars|wild|rangers|penguins|flyers|leafs|canadiens|senators|jets|blues|predators|blackhawks|coyotes|utah|columbus|hurricanes|lightning|red wings|golden knights|minnesota|buffalo|seattle|new jersey|washington|los angeles|ny islanders|florida/i;
   let score = 0;
+  let unfinished = 0;
+  let playing = 0;
   for (const f of r.fixtures) {
     const names = `${f.home} ${f.away}`;
     if (euroRe.test(names)) score += 4;
@@ -310,7 +319,12 @@ export function hockey9RoundPreference(r: PoolxHockey9Round): number {
     const h = stockholmHour(f.kickoff);
     if (h >= 16 && h <= 21) score += 2;
     if (h >= 0 && h <= 5) score -= 2;
+    if (fixtureStillLive(f.status)) unfinished++;
+    if (/PLAYING|LIVE|1P|2P|3P|OT|PERIOD/i.test(f.status)) playing++;
   }
+  // Pågående omgång (spelas nu) slår framtida kuponger – som Powerplay
+  if (playing > 0) score += 80;
+  else if (unfinished > 0 && Date.parse(r.openTo) <= Date.now()) score += 40;
   return score;
 }
 
@@ -351,9 +365,14 @@ export async function fetchHockey9Rounds(): Promise<PoolxHockey9Round[]> {
     return details
       .filter((r): r is PoolxHockey9Round => !!r && r.fixtures.length >= 7)
       .filter((r) => {
-        if (r.status && r.status.toUpperCase() !== "ACTIVE") return false;
+        const st = (r.status || "").toUpperCase();
+        if (st && st !== "ACTIVE" && st !== "CLOSED") return false;
+        const unfinished = r.fixtures.some((f) => fixtureStillLive(f.status));
         const t = Date.parse(r.openTo);
-        return !Number.isFinite(t) || t > now - 5 * 60 * 1000;
+        const stillOpenForBets =
+          !Number.isFinite(t) || t > now - 5 * 60 * 1000;
+        // Behåll kupongen medan matcher pågår (som Powerplay "spelas nu")
+        return stillOpenForBets || unfinished;
       })
       .sort((a, b) => {
         const pref = hockey9RoundPreference(b) - hockey9RoundPreference(a);

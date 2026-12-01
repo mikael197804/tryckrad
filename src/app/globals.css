@@ -1598,6 +1598,40 @@ a.product-btn:hover {
   gap: 0.35rem;
 }
 
+/* Hockey 9 / 1X2-Tipset: tipptecken + radfördelning under varje 1/X/2 */
+.hockey9-1x2 {
+  display: grid;
+  grid-template-columns: repeat(3, 2.1rem);
+  gap: 0.35rem 0.45rem;
+  justify-items: center;
+  align-items: start;
+  position: relative;
+  padding-top: 0.9rem;
+}
+.hockey9-radford {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 0.65rem;
+  color: var(--muted);
+  font-style: normal;
+  letter-spacing: 0.01em;
+}
+.hockey9-1x2-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+}
+.hockey9-1x2-col em {
+  font-style: normal;
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .pick-cell {
   width: 1.55rem;
   height: 1.55rem;

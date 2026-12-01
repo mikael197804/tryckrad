@@ -5595,51 +5595,55 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
   return (
     <div className="rise">
       <section className="panel">
-        <h2>Hockey 9 · {tip.playDateLabel}</h2>
+        <h2>Hockey 9 · 1X2-Tipset</h2>
         <p className="panel-lead">
-          Samma upplägg som <strong>Powerplay / Topptipset</strong> – fast{" "}
-          <strong>{picksHockey} matcher</strong> på 1X2-Tipset-kupongen.
-          Folkstreck, system 48–720 kr och omsättningspott. Pågående ~
-          {TIP_HISTORY_PENDING_HOURS} h · avgjorda {TIP_HISTORY_SETTLED_DAYS}{" "}
-          dagar i Resultat
+          Officiell kupong med <strong>{picksHockey} matcher</strong>, samma
+          upplägg som Powerplay: tipprad, radfördelning och system 48–720 kr.
           {tracked.length > 0 ? ` · perioden: ${won} rätt / ${lost} fel` : ""}
           {(() => {
             const cum = loadResultStats().byProduct.hockey_1x2;
             if (!cum || cum.won + cum.lost === 0) return "";
             return ` · totalt ${cum.won}R/${cum.lost}F`;
           })()}
-          .
         </p>
-        <ul className="alert-list table-alerts">
-          {coupon ? (
+        {coupon ? (
+          <ul className="alert-list table-alerts">
             <li>
-              Officiell kupong <strong>1X2-Tipset · Hockey 9</strong>
-              {coupon.roundId ? ` (#${coupon.roundId})` : ""}
-              {stopLabel ? ` · spelstopp ${stopLabel}` : ""}
-              {coupon.turnoverKr != null
-                ? ` · omsättning ${Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr`
+              {coupon.roundId ? `#${coupon.roundId}` : "Kupong"}
+              {stopLabel
+                ? ` · spelstopp ${stopLabel}${
+                    Date.parse(coupon.openTo) <= Date.now() ? " · spelas nu" : ""
+                  }`
                 : ""}
-              {coupon.estimatedJackpotKr != null
-                ? ` · uppskattad 9-rättspott ~${Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")} kr`
-                : ""}
-              .
             </li>
-          ) : (
+            {coupon.estimatedJackpotKr != null && (
+              <li>
+                Uppskattad 9-rättspott{" "}
+                {Math.round(coupon.estimatedJackpotKr).toLocaleString("sv-SE")}{" "}
+                kr
+              </li>
+            )}
+            {coupon.turnoverKr != null && (
+              <li>
+                Omsättning{" "}
+                {Math.round(coupon.turnoverKr).toLocaleString("sv-SE")} kr
+              </li>
+            )}
+            <li>
+              Rättningsmall under <strong>Mallar</strong> (8/9 rätt)
+              {tip.hockey9EstimatedPayoutKr != null
+                ? ` · system ~${Math.round(tip.hockey9EstimatedPayoutKr).toLocaleString("sv-SE")} kr`
+                : ""}
+            </li>
+          </ul>
+        ) : (
+          <ul className="alert-list table-alerts">
             <li>
               Officiell 1X2-Tipset-kupong saknas just nu – fallback till
-              Oddset-urval (inte samma poolupplägg som Powerplay).
+              Oddset-urval.
             </li>
-          )}
-          <li>
-            Rättningsmall under <strong>Mallar</strong> (behöver 8/9 rätt)
-            {tip.hockey9EstimatedPayoutKr != null
-              ? ` · systemets högsta ~${Math.round(tip.hockey9EstimatedPayoutKr).toLocaleString("sv-SE")} kr${
-                  tip.hockey9PayoutMeetsMin ? " ✓" : ""
-                }`
-              : ""}
-            .
-          </li>
-        </ul>
+          </ul>
+        )}
 
         {tipStripPicks.length > 0 ? (
           <div className="tip-strip" aria-label="Hockey 9 tipprad">
@@ -5771,32 +5775,38 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
               const sysPick = system?.picks.find(
                 (p) => p.eventNumber === m.eventNumber
               );
+              const folkPct = (o: Outcome) =>
+                o === "1"
+                  ? m.svenskaFolket.one
+                  : o === "X"
+                    ? m.svenskaFolket.x
+                    : m.svenskaFolket.two;
               return (
                 <article className="match-card" key={m.eventNumber}>
                   <div className="match-card-top">
                     <span className="match-num">{m.eventNumber}</span>
                     <div>
                       <strong>{m.description}</strong>
-                      <div className="reason">
-                        {fmtTime(m.matchStart)} · {m.league}
-                      </div>
+                      <div className="reason">{fmtTime(m.matchStart)}</div>
                     </div>
-                    <div className="pick-cells" aria-label="Tipprad 1X2">
+                    <div
+                      className="hockey9-1x2"
+                      aria-label="Tipprad och radfördelning"
+                    >
                       {(["1", "X", "2"] as Outcome[]).map((o) => (
-                        <span
-                          key={o}
-                          className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
-                        >
-                          {o}
-                        </span>
+                        <div key={o} className="hockey9-1x2-col">
+                          <span
+                            className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
+                          >
+                            {o}
+                          </span>
+                          <em>{folkPct(o)}%</em>
+                        </div>
                       ))}
+                      <span className="hockey9-radford">Radfördelning</span>
                     </div>
                   </div>
                   <div className="match-card-meta">
-                    <span className="odds">
-                      Radfördelning {m.svenskaFolket.one}-{m.svenskaFolket.x}-
-                      {m.svenskaFolket.two}
-                    </span>
                     <span className="odds">
                       Odds{" "}
                       <Odds1x2Marked odds={m.odds} valueOdds={m.valueOdds} />
