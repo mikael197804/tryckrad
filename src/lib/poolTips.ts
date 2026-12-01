@@ -1,7 +1,7 @@
 /**
- * Hämtar öppna tippsajter från Sverige, England, världen och Afrika
- * (Hurbra, RoK, Expressen, Betii, KickOff, PredictZ, Forebet, SoccerTips ZA …)
- * och matchar spikar/varningar mot kupongens lag – samma idé som v75Tips.
+ * Hämtar öppna tippsajter från Sverige, England, världen, Afrika och Kina
+ * (Hurbra, RoK, Expressen, Betii, KickOff, PredictZ, Forebet, SoccerTips ZA,
+ * TATASOCCER …) och matchar spikar/varningar mot kupongens lag – samma idé som v75Tips.
  */
 
 import type { MatchAnalysis, Outcome } from "./types";
@@ -88,6 +88,30 @@ async function fetchText(
     return { ok: res.ok, status: res.status, text };
   } catch {
     return { ok: false, status: 0, text: "" };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function fetchJson(
+  url: string,
+  timeoutMs = 15000
+): Promise<{ ok: boolean; status: number; json: unknown }> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": UA,
+        Accept: "application/json",
+      },
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+    const json = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, json };
+  } catch {
+    return { ok: false, status: 0, json: null };
   } finally {
     clearTimeout(t);
   }
@@ -910,6 +934,475 @@ function extractEnglishTeamWinSpikes(
   return out;
 }
 
+/** TATASOCCER (tata.best) – kinesisk fotbollsguru med offentlig träffstatistik. */
+const TATA_SOURCE = "TATASOCCER (Kina)";
+const TATA_URL = "https://www.tata.best/";
+
+type TataPredictionSummary = {
+  predictedLabel?: string | null;
+  predictedScore?: string | null;
+  confidenceStars?: number | null;
+  isUpsetAlert?: boolean | null;
+};
+
+type TataMatchRow = {
+  fixture?: {
+    id?: number;
+    date?: string;
+    status?: { short?: string | null } | null;
+  } | null;
+  teams?: {
+    home?: { name?: string | null } | null;
+    away?: { name?: string | null } | null;
+  } | null;
+  league?: { name?: string | null } | null;
+  _prediction_summary?: {
+    zh?: TataPredictionSummary | null;
+    en?: TataPredictionSummary | null;
+  } | null;
+};
+
+function teamNameHits(couponName: string, tataName: string): boolean {
+  const target = normalizeTeam(tataName);
+  if (!target) return false;
+  return teamNeedles(couponName).some((n) => {
+    if (n.length < 3) return false;
+    if (target.includes(n)) return true;
+    // Tillåt kort kupongnamn vs längre Tata-namn (t.ex. "hacken" vs "bk hacken")
+    const t0 = target.split(" ")[0] || target;
+    return n.length >= 5 && (n.includes(t0) || t0.includes(n));
+  });
+}
+
+function couponMatchesTata(
+  match: MatchAnalysis,
+  tataHome: string,
+  tataAway: string
+): boolean {
+  const homeOk = teamNameHits(match.home.name, tataHome);
+  const awayOk = teamNameHits(match.away.name, tataAway);
+  if (homeOk && awayOk) return true;
+  // Neutral plan / spegelvänd listing
+  return (
+    teamNameHits(match.home.name, tataAway) &&
+    teamNameHits(match.away.name, tataHome)
+  );
+}
+
+function tataStatusTippable(short: string | null | undefined): boolean {
+  if (!short) return true;
+  const s = short.toUpperCase();
+  if (["FT", "AET", "PEN", "CANC", "ABD", "AWD", "WO"].includes(s)) {
+    return false;
+  }
+  return true;
+}
+
+function translateTataLabel(raw: string): {
+  outcome: Outcome | null;
+  kind: "spik" | "cover";
+  labelSv: string;
+} {
+  const label = raw.trim();
+  const lower = label.toLowerCase();
+
+  if (
+    label === "主胜" ||
+    lower === "home win" ||
+    lower === "home" ||
+    lower === "1"
+  ) {
+    return { outcome: "1", kind: "spik", labelSv: "hemmavinst (1)" };
+  }
+  if (
+    label === "客胜" ||
+    lower === "away win" ||
+    lower === "away" ||
+    lower === "2"
+  ) {
+    return { outcome: "2", kind: "spik", labelSv: "bortavinst (2)" };
+  }
+  if (label === "平局" || lower === "draw" || lower === "x") {
+    return { outcome: "X", kind: "spik", labelSv: "oavgjort (X)" };
+  }
+  if (
+    label === "主胜/平局" ||
+    label === "主不败" ||
+    lower === "home win/draw" ||
+    lower.includes("home win/draw")
+  ) {
+    return {
+      outcome: "1",
+      kind: "cover",
+      labelSv: "1X – hemma eller oavgjort",
+    };
+  }
+  if (
+    label === "平局/客胜" ||
+    label === "客不败" ||
+    lower === "draw/away win" ||
+    lower.includes("draw/away")
+  ) {
+    return {
+      outcome: "2",
+      kind: "cover",
+      labelSv: "X2 – oavgjort eller borta",
+    };
+  }
+  if (label.includes("主胜") && label.includes("平")) {
+    return {
+      outcome: "1",
+      kind: "cover",
+      labelSv: "1X – hemma eller oavgjort",
+    };
+  }
+  if (label.includes("客胜") && label.includes("平")) {
+    return {
+      outcome: "2",
+      kind: "cover",
+      labelSv: "X2 – oavgjort eller borta",
+    };
+  }
+  return { outcome: null, kind: "spik", labelSv: label };
+}
+
+function pickTataSummary(
+  row: TataMatchRow
+): TataPredictionSummary | null {
+  const block = row._prediction_summary;
+  if (!block) return null;
+  const en = block.en;
+  const zh = block.zh;
+  if (en?.predictedLabel) return en;
+  if (zh?.predictedLabel) return zh;
+  return en ?? zh ?? null;
+}
+
+function translateTataAdviceLine(raw: string): string | null {
+  const t = raw.replace(/\*\*/g, "").trim();
+  if (!t) return null;
+  const mapped = t
+    .replace(/客队让半球可跟/g, "bortalaget −0,5 går att följa")
+    .replace(/波胆优先/g, "prioritera resultaten ")
+    .replace(/回避主队大胜方向/g, "undvik hemmastorseger")
+    .replace(/主队/g, "hemma")
+    .replace(/客队/g, "borta")
+    .replace(/一球小胜/g, "enmålsseger")
+    .replace(/小心赢球输指/g, "akta snäv seger mot handicappen")
+    .replace(/防冷平需关注/g, "håll koll på skräll-oavgjort")
+    .replace(/看好/g, "tippar ")
+    .replace(/将取胜/g, "vinner")
+    .replace(/但过程艰难/g, "men det blir knackigt")
+    .replace(/比分倾向于/g, "resultat mot ")
+    .replace(/与/g, " och ")
+    .replace(/，/g, ", ")
+    .replace(/。/g, ". ")
+    .replace(/；/g, "; ")
+    .trim();
+  // Visa bara om mestadels översatt (lågt antal CJK-tecken)
+  const cjk = (mapped.match(/[\u4e00-\u9fff]/g) || []).length;
+  if (cjk > 8) return null;
+  return mapped.slice(0, 140) || null;
+}
+
+function parseTataPublicPrediction(text: string): {
+  label: string | null;
+  score: string | null;
+  stars: number | null;
+  upset: boolean;
+  blurbSv: string | null;
+} {
+  const pickM =
+    text.match(/\bpick:\s*\*\*?(HOME|DRAW|AWAY|1|X|2)\*\*?/i) ||
+    text.match(/胜平负(?:方向|选项)\s*[:：]\s*\*\*([^*]+)\*\*/u) ||
+    text.match(/倾向预测\s*[:：]\s*\*\*([^*]+)\*\*/u);
+  const scoreM =
+    text.match(/比分预测\s*[:：][^*\n]*\*\*([^*]+)\*\*/u) ||
+    text.match(/波胆建议\s*[:：]\s*\*\*([^*]+)\*\*/u) ||
+    text.match(/predictedScore\s*[:：]\s*\*\*([^*]+)\*\*/i);
+  const starCount = (text.match(/★/g) || []).length;
+  const upsetYes =
+    /(?:冷门预警|爆冷\/?诱盘预警|爆冷)\s*[:：]\s*\*\*是\*\*/u.test(text) ||
+    /isUpsetAlert["']?\s*:\s*true/i.test(text);
+  const upsetNo =
+    /(?:冷门预警|爆冷\/?诱盘预警)\s*[:：]\s*\*\*否\*\*/u.test(text);
+
+  let label = pickM?.[1]?.trim() || null;
+  if (label) {
+    const up = label.toUpperCase();
+    if (up === "HOME" || up === "1" || label === "主胜") label = "Home Win";
+    else if (up === "AWAY" || up === "2" || label === "客胜") label = "Away Win";
+    else if (up === "DRAW" || up === "X" || label === "平局") label = "Draw";
+    else if (label === "主胜/平局" || label === "主不败") label = "Home Win/Draw";
+    else if (label === "平局/客胜" || label === "客不败") label = "Draw/Away Win";
+  }
+
+  const adviceM =
+    text.match(/直观建议\s*[:：]\s*\*\*([^*]+)\*\*/u) ||
+    text.match(/直白脚本\s*[:：]\s*\*\*([^*]+)\*\*/u) ||
+    text.match(/最终研判[：:]\s*\*\*([^*]+)\*\*/u);
+  const blurbSv = adviceM?.[1]
+    ? translateTataAdviceLine(adviceM[1])
+    : null;
+
+  return {
+    label,
+    score: scoreM?.[1]?.trim() || null,
+    stars: starCount > 0 ? Math.min(5, starCount) : null,
+    upset: upsetYes && !upsetNo,
+    blurbSv,
+  };
+}
+
+function buildTataSnippet(opts: {
+  labelSv: string;
+  score?: string | null;
+  stars?: number | null;
+  upset?: boolean;
+  accuracyPct?: number | null;
+  league?: string | null;
+  blurbSv?: string | null;
+}): string {
+  const parts = [`TATASOCCER tipsar ${opts.labelSv}`];
+  if (opts.score) parts.push(`Tippat resultat: ${opts.score}`);
+  if (opts.stars != null && opts.stars > 0) {
+    parts.push(`Förtroende: ${opts.stars}/5`);
+  }
+  if (opts.upset) parts.push("Skrällvarning");
+  if (opts.league) parts.push(`Liga: ${opts.league}`);
+  if (opts.accuracyPct != null) {
+    parts.push(`Historik ca ${opts.accuracyPct.toFixed(1).replace(".", ",")}% rätt`);
+  }
+  if (opts.blurbSv) parts.push(opts.blurbSv);
+  return parts.join(". ").slice(0, 220);
+}
+
+async function scrapeTataSoccer(
+  matches: MatchAnalysis[]
+): Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }> {
+  const empty = (note: string, ok = false) => ({
+    mentions: [] as ExpertTipMention[],
+    report: {
+      source: TATA_SOURCE,
+      url: TATA_URL,
+      ok,
+      title: "TATASOCCER",
+      note,
+    },
+  });
+
+  const [statsRes, feedRes] = await Promise.all([
+    fetchJson("https://www.tata.best/api/prediction-stats"),
+    fetchJson("https://www.tata.best/api/matches"),
+  ]);
+
+  if (!feedRes.ok || !Array.isArray(feedRes.json)) {
+    return empty(
+      `Kunde inte nå TATASOCCER (HTTP ${feedRes.status || "timeout"})`
+    );
+  }
+
+  const feed = feedRes.json as TataMatchRow[];
+  const statsJson =
+    statsRes.ok && statsRes.json && typeof statsRes.json === "object"
+      ? (statsRes.json as {
+          all?: { resultAccuracy?: number };
+          recent?: Array<{
+            matchId?: number;
+            home?: string;
+            away?: string;
+            league?: string;
+          }>;
+        })
+      : null;
+  const accuracyPct =
+    typeof statsJson?.all?.resultAccuracy === "number"
+      ? statsJson.all.resultAccuracy * 100
+      : null;
+
+  const candidateIds = new Set<number>();
+  const idToCoupon = new Map<number, MatchAnalysis>();
+
+  const consider = (row: {
+    id?: number | null;
+    home?: string | null;
+    away?: string | null;
+  }) => {
+    if (!row.id || !row.home || !row.away) return;
+    for (const match of matches) {
+      if (!couponMatchesTata(match, row.home, row.away)) continue;
+      candidateIds.add(row.id);
+      idToCoupon.set(row.id, match);
+    }
+  };
+
+  for (const row of feed) {
+    consider({
+      id: row.fixture?.id,
+      home: row.teams?.home?.name,
+      away: row.teams?.away?.name,
+    });
+  }
+  for (const recent of statsJson?.recent || []) {
+    consider({
+      id: recent.matchId,
+      home: recent.home,
+      away: recent.away,
+    });
+  }
+
+  // Berika med matcher som har tippbar status i feeden även utan id-träff ovan
+  const tippableFeed = feed.filter((row) =>
+    tataStatusTippable(row.fixture?.status?.short)
+  );
+  for (const row of tippableFeed) {
+    consider({
+      id: row.fixture?.id,
+      home: row.teams?.home?.name,
+      away: row.teams?.away?.name,
+    });
+  }
+
+  if (!candidateIds.size) {
+    return empty(
+      accuracyPct != null
+        ? `Ingen kupongträff just nu (TATASOCCER ca ${accuracyPct
+            .toFixed(1)
+            .replace(".", ",")} % rätt historiskt)`
+        : "Ingen kupongträff just nu",
+      true
+    );
+  }
+
+  const ids = [...candidateIds].slice(0, 24);
+  const detailRes = await fetchJson(
+    `https://www.tata.best/api/matches?ids=${ids.join(",")}`
+  );
+  const detailed: TataMatchRow[] = Array.isArray(detailRes.json)
+    ? (detailRes.json as TataMatchRow[])
+    : [];
+  const byId = new Map<number, TataMatchRow>();
+  for (const row of detailed) {
+    const id = row.fixture?.id;
+    if (id != null) byId.set(id, row);
+  }
+  for (const row of feed) {
+    const id = row.fixture?.id;
+    if (id != null && !byId.has(id)) byId.set(id, row);
+  }
+
+  const mentions: ExpertTipMention[] = [];
+  let publicFetches = 0;
+
+  for (const id of ids) {
+    const match = idToCoupon.get(id);
+    if (!match) continue;
+    const row = byId.get(id);
+    // Färdiga / okända stubbar tipsar vi inte mot aktuell kupong
+    if (!row || !tataStatusTippable(row.fixture?.status?.short)) continue;
+
+    let summary = pickTataSummary(row);
+    let blurbSv: string | null = null;
+
+    const needsPublic =
+      !summary?.predictedLabel || publicFetches < 6;
+    if (needsPublic && publicFetches < 6) {
+      // Publik kinesisk tipptext → översätt nyckeldelar till svenska
+      const pub = await fetchJson(
+        `https://www.tata.best/api/public-prediction?matchId=${id}`
+      );
+      publicFetches++;
+      if (pub.ok && pub.json && typeof pub.json === "object") {
+        const prediction = (
+          pub.json as { prediction?: { predictionText?: string } }
+        ).prediction;
+        const text = prediction?.predictionText || "";
+        if (text) {
+          const parsed = parseTataPublicPrediction(text);
+          blurbSv = parsed.blurbSv;
+          if (!summary?.predictedLabel && parsed.label) {
+            summary = {
+              predictedLabel: parsed.label,
+              predictedScore: parsed.score,
+              confidenceStars: parsed.stars,
+              isUpsetAlert: parsed.upset,
+            };
+          } else if (summary) {
+            summary = {
+              ...summary,
+              predictedScore: summary.predictedScore || parsed.score,
+              confidenceStars: summary.confidenceStars ?? parsed.stars,
+              isUpsetAlert: summary.isUpsetAlert ?? parsed.upset,
+            };
+          }
+        }
+      }
+    }
+
+    if (!summary?.predictedLabel) continue;
+
+    const mapped = translateTataLabel(summary.predictedLabel);
+    if (!mapped.outcome) continue;
+
+    const homeName = row.teams?.home?.name || match.home.name;
+    const awayName = row.teams?.away?.name || match.away.name;
+    const team =
+      mapped.outcome === "2"
+        ? match.away.name
+        : mapped.outcome === "1"
+          ? match.home.name
+          : match.home.name;
+
+    const snippet = buildTataSnippet({
+      labelSv: mapped.labelSv,
+      score: summary.predictedScore,
+      stars: summary.confidenceStars,
+      upset: Boolean(summary.isUpsetAlert),
+      accuracyPct,
+      league: row.league?.name || null,
+      blurbSv,
+    });
+
+    mentions.push({
+      source: TATA_SOURCE,
+      url: `${TATA_URL}#/match/${id}`,
+      title: `TATASOCCER: ${homeName} – ${awayName}`,
+      team,
+      eventNumber: match.eventNumber,
+      outcome: mapped.outcome,
+      kind: mapped.kind,
+      snippet,
+    });
+  }
+
+  // Om allt som matchade var färdigspelat: rapportera källan som OK ändå
+  if (!mentions.length) {
+    return empty(
+      accuracyPct != null
+        ? `TATASOCCER läst (ca ${accuracyPct
+            .toFixed(1)
+            .replace(".", ",")} % rätt) – inga aktuella tips på kupongen`
+        : "TATASOCCER läst – inga aktuella tips på kupongen",
+      true
+    );
+  }
+
+  return {
+    mentions,
+    report: {
+      source: TATA_SOURCE,
+      url: TATA_URL,
+      ok: true,
+      title: "TATASOCCER",
+      note: `${mentions.length} kinesiska tips översatta till svenska${
+        accuracyPct != null
+          ? ` · historik ca ${accuracyPct.toFixed(1).replace(".", ",")} % rätt`
+          : ""
+      }`,
+    },
+  };
+}
+
 async function scrapeInternationalSource(
   source: string,
   urls: string[],
@@ -1417,6 +1910,7 @@ export async function fetchPoolExpertTips(
         matches
       )
     );
+    jobs.push(scrapeTataSoccer(matches));
   }
 
   const results = await Promise.all(jobs);
