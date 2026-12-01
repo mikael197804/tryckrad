@@ -280,11 +280,42 @@ function mapRound(raw: Record<string, unknown>): PoolxHockey9Round | null {
   };
 }
 
+function stockholmHour(iso: string): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Stockholm",
+      hour: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(iso));
+    return Number(parts.find((p) => p.type === "hour")?.value || 12);
+  } catch {
+    return 12;
+  }
+}
+
 /**
- * Hämtar aktiv Hockey 9-omgång från 1X2-Tipset (PoolX).
- * Väljer den öppna omgången med närmast spelstopp.
+ * Föredra europeisk kvällskupong (som Powerplay) framför NHL-nattomgång.
+ * Högre poäng = bättre default för tippraden.
  */
-export async function fetchActiveHockey9Round(): Promise<PoolxHockey9Round | null> {
+export function hockey9RoundPreference(r: PoolxHockey9Round): number {
+  const euroRe =
+    /fr[oö]lunda|skellefte|jukurit|hpk|esbjerg|aalborg|davos|fribourg|mannheim|herlev|odense|kitzb|zeller|asiago|s[oø]nderjysk|rungsted|gherd|aik|nybro|bj[oö]rkl[oö]ven|malm[oö]|lule[aå]|v[aä]xj[oö]|timr[aå]|link[oö]ping|f[aä]rjestad|[oö]rebro|hv\s*71|djurg|lausanne|bern|zug|geneva|tps|tappara|hifk|ilves|k[aä]rp[aä]t|kalpa|assat|saipa|pelicans|k[oö]lner|haie|r[oö]gle|lakers|scl|langnau|ambri|lugano|zurich|zsc|davos|biel|fribourg|gotteron|gotte/i;
+  const nhlRe =
+    /detroit|calgary|boston|edmonton|anaheim|vegas|islanders|devils|capitals|bruins|oilers|kraken|ducks|kings|flames|panthers|canucks|sharks|avalanche|sabres|stars|wild|rangers|penguins|flyers|leafs|canadiens|senators|jets|blues|predators|blackhawks|coyotes|utah|columbus|hurricanes|lightning|red wings|golden knights|minnesota|buffalo|seattle|new jersey|washington|los angeles|ny islanders|florida/i;
+  let score = 0;
+  for (const f of r.fixtures) {
+    const names = `${f.home} ${f.away}`;
+    if (euroRe.test(names)) score += 4;
+    if (nhlRe.test(names)) score -= 3;
+    const h = stockholmHour(f.kickoff);
+    if (h >= 16 && h <= 21) score += 2;
+    if (h >= 0 && h <= 5) score -= 2;
+  }
+  return score;
+}
+
+/** Alla öppna Hockey 9-omgångar (PoolX), sorterade: EU-kväll först. */
+export async function fetchHockey9Rounds(): Promise<PoolxHockey9Round[]> {
   try {
     const token = await fetchPoolxToken();
     const list = await poolxGet<{
@@ -301,7 +332,7 @@ export async function fetchActiveHockey9Round(): Promise<PoolxHockey9Round | nul
       })
       .map((r) => String(r.id || ""))
       .filter(Boolean);
-    if (!hockeyIds.length) return null;
+    if (!hockeyIds.length) return [];
 
     const details = await Promise.all(
       hockeyIds.map(async (id) => {
@@ -317,18 +348,29 @@ export async function fetchActiveHockey9Round(): Promise<PoolxHockey9Round | nul
     );
 
     const now = Date.now();
-    const open = details
+    return details
       .filter((r): r is PoolxHockey9Round => !!r && r.fixtures.length >= 7)
       .filter((r) => {
         if (r.status && r.status.toUpperCase() !== "ACTIVE") return false;
         const t = Date.parse(r.openTo);
         return !Number.isFinite(t) || t > now - 5 * 60 * 1000;
       })
-      .sort((a, b) => Date.parse(a.openTo) - Date.parse(b.openTo));
-
-    return open[0] || null;
+      .sort((a, b) => {
+        const pref = hockey9RoundPreference(b) - hockey9RoundPreference(a);
+        if (pref !== 0) return pref;
+        return Date.parse(a.openTo) - Date.parse(b.openTo);
+      });
   } catch (err) {
     console.warn("[poolx] Hockey 9 fetch failed", err);
-    return null;
+    return [];
   }
+}
+
+/**
+ * Hämtar aktiv Hockey 9-omgång från 1X2-Tipset (PoolX).
+ * Väljer europeisk kvällskupong framför NHL-natt när båda finns.
+ */
+export async function fetchActiveHockey9Round(): Promise<PoolxHockey9Round | null> {
+  const open = await fetchHockey9Rounds();
+  return open[0] || null;
 }

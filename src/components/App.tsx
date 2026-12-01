@@ -5698,11 +5698,12 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
 
       <section className="panel">
         <h2>
-          Matcher · Hockey 9 ({picksHockey1x2.length}/{picksHockey})
+          Matcher & tipsläge ·{" "}
+          {bundle?.matches?.length || picksHockey1x2.length}/{picksHockey}
         </h2>
         <p className="panel-lead">
           {coupon
-            ? "Kupongordning 1–9 med folkstreck (radfördelning) som på 1X2-Tipset."
+            ? "Samma kupongvy som Powerplay: tipptecken 1/X/2 och radfördelning (folkstreck) per match i 1X2-Tipset-ordning."
             : "Tipprad med Powerplay-lager (målblock, oddsryck, tabell/vila)."}
         </p>
         {tip.hockeyAlerts &&
@@ -5764,7 +5765,56 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
               )}
             </div>
           )}
-        {picksHockey1x2.length === 0 ? (
+        {bundle?.matches?.length ? (
+          <div className="match-cards">
+            {bundle.matches.map((m) => {
+              const sysPick = system?.picks.find(
+                (p) => p.eventNumber === m.eventNumber
+              );
+              return (
+                <article className="match-card" key={m.eventNumber}>
+                  <div className="match-card-top">
+                    <span className="match-num">{m.eventNumber}</span>
+                    <div>
+                      <strong>{m.description}</strong>
+                      <div className="reason">
+                        {fmtTime(m.matchStart)} · {m.league}
+                      </div>
+                    </div>
+                    <div className="pick-cells" aria-label="Tipprad 1X2">
+                      {(["1", "X", "2"] as Outcome[]).map((o) => (
+                        <span
+                          key={o}
+                          className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
+                        >
+                          {o}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="match-card-meta">
+                    <span className="odds">
+                      Radfördelning {m.svenskaFolket.one}-{m.svenskaFolket.x}-
+                      {m.svenskaFolket.two}
+                    </span>
+                    <span className="odds">
+                      Odds{" "}
+                      <Odds1x2Marked odds={m.odds} valueOdds={m.valueOdds} />
+                    </span>
+                    {sysPick && sysPick.outcomes.length > 1 && (
+                      <span className="odds">
+                        System {system?.costKr} kr: {sysPick.outcomes.join("")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="reason" style={{ margin: "0.35rem 0 0" }}>
+                    {m.pickReason}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
+        ) : picksHockey1x2.length === 0 ? (
           <p className="panel-lead">Ingen Hockey 9-kupong just nu.</p>
         ) : (
           <div className="match-cards">
