@@ -987,14 +987,6 @@ function sidesMatchTata(
   return teamNameHits(homeName, tataAway) && teamNameHits(awayName, tataHome);
 }
 
-function couponMatchesTata(
-  match: MatchAnalysis,
-  tataHome: string,
-  tataAway: string
-): boolean {
-  return sidesMatchTata(match.home.name, match.away.name, tataHome, tataAway);
-}
-
 /** Enkel fixtur-input så Oddset/pooler kan dela samma kinesiska tippkälla. */
 export type TataFixtureInput = {
   eventNumber: number;
