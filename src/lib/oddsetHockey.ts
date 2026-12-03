@@ -40,6 +40,7 @@ import {
   shortFavouritePenalty,
   type LeagueProfile,
 } from "./leagueProfiles";
+import { poolxFixturesMatch } from "./poolx";
 
 export type HockeyKambiEvent = {
   id: number;
@@ -589,7 +590,9 @@ export async function buildHockey1x2LikePowerplay(
     const part = await Promise.all(
       slice.map(async (ev) => {
         try {
-          return await analyzeOneHockeyEvent(ev, tables, schedule, alerts);
+          return await analyzeOneHockeyEvent(ev, tables, schedule, alerts, {
+            forCoupon: false,
+          });
         } catch {
           return null;
         }
@@ -618,8 +621,10 @@ async function analyzeOneHockeyEvent(
   ev: HockeyKambiEvent,
   tables: Awaited<ReturnType<typeof loadLeagueTables>>,
   schedule: Map<string, SchedHit[]>,
-  alerts: HockeyAnalysisAlerts
+  alerts: HockeyAnalysisAlerts,
+  opts?: { forCoupon?: boolean; fallbackOdds?: Odds | null }
 ): Promise<OddsetCandidate | null> {
+  const forCoupon = !!opts?.forCoupon;
   const homeName = ev.homeName || ev.name.split(" - ")[0] || ev.name;
   const awayName =
     ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
@@ -706,30 +711,37 @@ async function analyzeOneHockeyEvent(
     alerts.restAlerts.push(`${away.name}: ${awayRest.note}`);
   }
 
-  // SVS regulation 1X2 först, sedan multi-book + sharp (samma som Powerplay)
-  const quotes = await fetchSwedishBookQuotes(String(ev.id));
+  // SVS regulation 1X2 först, sedan multi-book + sharp (samma som Powerplay).
+  // Kupongläge: fallback till PoolX-modellodds om Oddset-quote saknas (NHL m.m.).
+  const quotes =
+    ev.id > 0 ? await fetchSwedishBookQuotes(String(ev.id)) : [];
   const svsQuote =
     quotes.find((b) => b.book === "svenskaspel") || quotes[0] || null;
+  const fallback = opts?.fallbackOdds || null;
   if (
-    !svsQuote ||
-    svsQuote.one == null ||
-    svsQuote.x == null ||
-    svsQuote.two == null
+    (!svsQuote ||
+      svsQuote.one == null ||
+      svsQuote.x == null ||
+      svsQuote.two == null) &&
+    !(forCoupon && fallback?.one != null && fallback.x != null && fallback.two != null)
   ) {
     return null;
   }
-  const odds: Odds = {
-    one: svsQuote.one,
-    x: svsQuote.x,
-    two: svsQuote.two,
-  };
+  const odds: Odds =
+    svsQuote?.one != null && svsQuote.x != null && svsQuote.two != null
+      ? { one: svsQuote.one, x: svsQuote.x, two: svsQuote.two }
+      : {
+          one: fallback!.one!,
+          x: fallback!.x!,
+          two: fallback!.two!,
+        };
 
   const multi = await resolveMultiBookOdds({
     home: home.name,
     away: away.name,
     matchStart: ev.start,
     sport: "hockey",
-    kambiEventId: String(ev.id),
+    kambiEventId: ev.id > 0 ? String(ev.id) : undefined,
     svsOdds: odds,
   });
 
@@ -855,8 +867,9 @@ async function analyzeOneHockeyEvent(
         ? odds.two!
         : odds.x!;
   const bands = profileOddsBands(profile);
-  // Ligans oddsband: NHL striktare på långodds, SHL tillåter lite mer X
-  if (pickOdds < 1.28 || pickOdds > bands.pickMax) return null;
+  // Ligans oddsband: NHL striktare på långodds, SHL tillåter lite mer X.
+  // Kupongläge behåller alltid matchen (fast 1–9).
+  if (!forCoupon && (pickOdds < 1.28 || pickOdds > bands.pickMax)) return null;
 
   let reason = `${picked.reason}. ${goals.equalizer.headline}${
     goals.equalizer.points[0] ? ` · ${goals.equalizer.points[0]}` : ""
@@ -940,4 +953,137 @@ export function emptyHockeyAlerts(): HockeyAnalysisAlerts {
     goalAlerts: [],
     valueAlerts: [],
   };
+}
+
+function oddsFromPoolPct(share: {
+  one: number;
+  x: number;
+  two: number;
+}): Odds {
+  const fromPct = (pct: number) =>
+    pct > 0 ? Math.round((100 / pct) * 100) / 100 : 2.5;
+  return {
+    one: fromPct(share.one),
+    x: fromPct(share.x),
+    two: fromPct(share.two),
+  };
+}
+
+/**
+ * Full Powerplay-analys per match på officiell Hockey 9-kupong.
+ * Matchar Oddset/Kambi när det går, annars PoolX-odds + samma lager.
+ */
+export async function analyzeHockey9CouponLikePowerplay(args: {
+  fixtures: Array<{
+    fixtureId: string;
+    eventNumber: number;
+    home: string;
+    away: string;
+    kickoff: string;
+    poolShare: { one: number; x: number; two: number };
+    modelProb: { one: number; x: number; two: number } | null;
+  }>;
+  events: HockeyKambiEvent[];
+}): Promise<{
+  candidates: OddsetCandidate[];
+  alerts: HockeyAnalysisAlerts;
+}> {
+  const alerts = emptyHockeyAlerts();
+  const schedule = new Map<string, SchedHit[]>();
+  for (const ev of args.events) {
+    const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+    const away =
+      ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+    const hit: SchedHit = {
+      matchStart: ev.start,
+      description: `${home} – ${away}`,
+      drawNumber: ev.id,
+      closeTime: ev.start,
+    };
+    for (const name of [home, away]) {
+      const key = normalizeTeamKey(name);
+      if (!key) continue;
+      const list = schedule.get(key) || [];
+      list.push(hit);
+      schedule.set(key, list);
+    }
+  }
+  for (const fix of args.fixtures) {
+    const hit: SchedHit = {
+      matchStart: fix.kickoff,
+      description: `${fix.home} – ${fix.away}`,
+      drawNumber: Number(fix.fixtureId) || fix.eventNumber,
+      closeTime: fix.kickoff,
+    };
+    for (const name of [fix.home, fix.away]) {
+      const key = normalizeTeamKey(name);
+      if (!key) continue;
+      const list = schedule.get(key) || [];
+      list.push(hit);
+      schedule.set(key, list);
+    }
+  }
+
+  const leagues = [
+    ...new Set(args.events.map((e) => e.group || "").filter(Boolean)),
+  ];
+  const tables = await loadLeagueTables(leagues);
+  const candidates: OddsetCandidate[] = [];
+
+  for (const fix of args.fixtures) {
+    let bestEv: HockeyKambiEvent | null = null;
+    let bestScore = 0;
+    for (const ev of args.events) {
+      const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+      const away =
+        ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+      const score = poolxTeamSimilarityPair(fix.home, fix.away, home, away);
+      if (score > bestScore) {
+        bestScore = score;
+        bestEv = ev;
+      }
+    }
+    const fallbackOdds = oddsFromPoolPct(fix.modelProb || fix.poolShare);
+    const ev: HockeyKambiEvent =
+      bestEv && bestScore >= 0.55
+        ? bestEv
+        : {
+            id: -Math.abs(Number(fix.fixtureId) || fix.eventNumber),
+            name: `${fix.home} - ${fix.away}`,
+            homeName: fix.home,
+            awayName: fix.away,
+            start: fix.kickoff,
+            group: "1X2-Tipset Hockey 9",
+          };
+
+    try {
+      const c = await analyzeOneHockeyEvent(ev, tables, schedule, alerts, {
+        forCoupon: true,
+        fallbackOdds,
+      });
+      if (c) {
+        candidates.push({
+          ...c,
+          couponEventNumber: fix.eventNumber,
+          poolShare: fix.poolShare,
+        });
+      }
+    } catch {
+      /* hoppa över enstaka match */
+    }
+  }
+
+  return { candidates, alerts };
+}
+
+function poolxTeamSimilarityPair(
+  fHome: string,
+  fAway: string,
+  eHome: string,
+  eAway: string
+): number {
+  return poolxFixturesMatch(
+    { home: fHome, away: fAway },
+    { home: eHome, away: eAway }
+  );
 }

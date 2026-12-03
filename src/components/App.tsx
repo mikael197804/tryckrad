@@ -5723,18 +5723,128 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
       </section>
 
       <section className="panel">
+        <h3 style={{ marginTop: 0 }}>Matchanalys · samma lager som Powerplay</h3>
+        <p className="panel-lead">
+          Tabell, belastning, vila, multi-book/överodds och målanalys per
+          kupongmatch. Folkstreck kommer från 1X2-Tipset.
+        </p>
+        <div className="match-grid">
+          {matches.map((m) => (
+            <article className="match-card" key={`h9-a-${m.eventNumber}`}>
+              <div className="match-card-top">
+                <strong>
+                  {m.eventNumber}. {m.home.name} – {m.away.name}
+                </strong>
+                <div className="pick-row" aria-label="Tipp">
+                  {(["1", "X", "2"] as Outcome[]).map((o) => (
+                    <span
+                      key={o}
+                      className={`pick-cell ${m.pick.includes(o) ? "on" : ""}`}
+                    >
+                      {o}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div className="match-card-meta">
+                <span className="odds">
+                  Odds{" "}
+                  <Odds1x2Marked odds={m.odds} valueOdds={m.valueOdds} />
+                </span>
+                <span className="odds">
+                  Folk {m.svenskaFolket.one}-{m.svenskaFolket.x}-
+                  {m.svenskaFolket.two}
+                </span>
+                <span className="odds">
+                  {fmtTime(m.matchStart)} · {m.league}
+                </span>
+              </div>
+              {m.goals && <GoalBlock goals={m.goals} />}
+              <div className="match-card-flags">
+                <Fatigue level={m.homeFatigue.level} label={m.home.name} />
+                <Fatigue level={m.awayFatigue.level} label={m.away.name} />
+                <TablePill
+                  comfort={m.homeTable.comfort}
+                  note={m.homeTable.note}
+                  label={m.home.name}
+                />
+                <TablePill
+                  comfort={m.awayTable.comfort}
+                  note={m.awayTable.note}
+                  label={m.away.name}
+                />
+                <RestPill
+                  level={m.homeRest.level}
+                  note={m.homeRest.note}
+                  label={m.home.name}
+                />
+                <RestPill
+                  level={m.awayRest.level}
+                  note={m.awayRest.note}
+                  label={m.away.name}
+                />
+                <ValueOddsPill valueOdds={m.valueOdds} />
+                {m.goals?.equalizer && (
+                  <span
+                    className={`ctx-pill eq-pill eq-${m.goals.equalizer.level}`}
+                    title={m.goals.equalizer.headline}
+                  >
+                    utjämnarpress{" "}
+                    {m.goals.equalizer.level === "strong"
+                      ? "stark"
+                      : m.goals.equalizer.level === "medium"
+                        ? "medel"
+                        : "svag"}
+                  </span>
+                )}
+                {m.goals && (
+                  <>
+                    <GoalNeedPill
+                      need={m.goals.homeAttackNeed}
+                      note={m.goals.homeNeedNote}
+                      label={m.home.name}
+                    />
+                    <GoalNeedPill
+                      need={m.goals.awayAttackNeed}
+                      note={m.goals.awayNeedNote}
+                      label={m.away.name}
+                    />
+                  </>
+                )}
+              </div>
+              <OverOddsExplain valueOdds={m.valueOdds} />
+              <div className="reason">{m.pickReason}</div>
+            </article>
+          ))}
+        </div>
+        <ul className="alert-list table-alerts" style={{ marginTop: "0.75rem" }}>
+          {(tip.hockeyAlerts?.fatigueAlerts || []).slice(0, 6).map((a) => (
+            <li key={a}>{a}</li>
+          ))}
+          {(tip.hockeyAlerts?.tableAlerts || []).slice(0, 4).map((a) => (
+            <li key={`t-${a}`}>{a}</li>
+          ))}
+          {(tip.hockeyAlerts?.valueAlerts || []).slice(0, 6).map((a) => (
+            <li key={`v-${a}`}>{a}</li>
+          ))}
+          {(tip.hockeyAlerts?.goalAlerts || []).slice(0, 4).map((a) => (
+            <li key={`g-${a}`}>{a}</li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="panel">
         <button
           type="button"
           className="h9-systems-toggle"
           onClick={() => setShowSystems((v) => !v)}
         >
-          {showSystems ? "Dölj" : "Visa"} analys & system 48–720 kr
+          {showSystems ? "Dölj" : "Visa"} system 48–720 kr
         </button>
         {showSystems && (
           <>
             <p className="panel-lead">
-              Analys och system på samma Hockey 9-kupong. 48 kr =
-              säkerhetssystem.
+              System på samma Hockey 9-kupong. 48 kr = säkerhetssystem.
             </p>
             {systems.length > 0 ? (
               <>
@@ -5764,14 +5874,6 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
             ) : (
               <p className="panel-lead">Inga system just nu.</p>
             )}
-            <ul className="alert-list table-alerts" style={{ marginTop: "0.75rem" }}>
-              {(tip.hockeyAlerts?.fatigueAlerts || []).slice(0, 4).map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-              {(tip.hockeyAlerts?.valueAlerts || []).slice(0, 4).map((a) => (
-                <li key={a}>{a}</li>
-              ))}
-            </ul>
           </>
         )}
       </section>

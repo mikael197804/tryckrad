@@ -34,6 +34,7 @@ import type {
   ValueOddsInfo,
 } from "./types";
 import {
+  analyzeHockey9CouponLikePowerplay,
   buildHockey1x2LikePowerplay,
   emptyHockeyAlerts,
   type HockeyAnalysisAlerts,
@@ -2551,6 +2552,7 @@ export async function buildOddsetDayTip(opts?: {
     // Inkludera även matcher som redan startat (finns ej i open-listan)
     const hockeyEventsForMatch = [
       ...hockeyDayEvents,
+      ...openHockey,
       ...((hockeyList?.events || [])
         .map((w) => w.event)
         .filter((ev): ev is KambiEvent => !!ev?.id && !!ev?.start) as KambiEvent[]),
@@ -2561,9 +2563,35 @@ export async function buildOddsetDayTip(opts?: {
       seenIds.add(ev.id);
       return true;
     });
+    // Samma analyslager som Powerplay på alla 9 kupongmatcher
+    const couponAnalyzed = await analyzeHockey9CouponLikePowerplay({
+      fixtures: hockey9Coupon.fixtures,
+      events: dedupedEvents.map((ev) => ({
+        id: ev.id,
+        name: ev.name,
+        homeName: ev.homeName,
+        awayName: ev.awayName,
+        start: ev.start,
+        group: ev.group,
+        path: ev.path,
+      })),
+    });
+    for (const a of [
+      "fatigueAlerts",
+      "tableAlerts",
+      "restAlerts",
+      "goalAlerts",
+      "valueAlerts",
+    ] as const) {
+      hockeyPp.alerts[a].push(...(couponAnalyzed.alerts[a] || []));
+    }
+    const enrichedCandidates = [
+      ...couponAnalyzed.candidates,
+      ...candidatesHockey1x2,
+    ];
     const fromCoupon = selectHockey9FromCoupon(
       hockey9Coupon,
-      candidatesHockey1x2,
+      enrichedCandidates,
       dedupedEvents
     );
     if (fromCoupon.picks.length >= 7) {
@@ -2573,10 +2601,7 @@ export async function buildOddsetDayTip(opts?: {
       usedOfficialCoupon = true;
       hockey9Bundle = buildHockey9PoolBundle({
         coupon: hockey9Coupon,
-        candidates: [
-          ...fromCoupon.picks,
-          ...candidatesHockey1x2,
-        ],
+        candidates: enrichedCandidates,
       });
       // Synka folkstreck/analys – behåll rak tipprad (enkel 1/X/2), ej systemgardering
       if (hockey9Bundle.matches.length) {
