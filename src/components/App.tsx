@@ -242,6 +242,18 @@ function isHockeyTipOngoingForMall(
   if (Number.isFinite(openTo) && openTo <= now) return true;
   if (started > 0) return true;
   if (closeDay === today || kickDay === today) return true;
+  // Snart: t.ex. fredag 01:00 när klockan är torsdag kväll
+  const soonMs = 12 * 60 * 60 * 1000;
+  if (Number.isFinite(openTo) && openTo > now && openTo - now <= soonMs) {
+    return true;
+  }
+  if (
+    Number.isFinite(firstKick) &&
+    firstKick > now &&
+    firstKick - now <= soonMs
+  ) {
+    return true;
+  }
   return false;
 }
 

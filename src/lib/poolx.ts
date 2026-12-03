@@ -387,9 +387,28 @@ export async function fetchHockey9Rounds(): Promise<PoolxHockey9Round[]> {
 
 /**
  * Hämtar aktiv Hockey 9-omgång från 1X2-Tipset (PoolX).
- * Väljer europeisk kvällskupong framför NHL-natt när båda finns.
+ * Spelas nu → EU/live före NHL. Annars → nästa kupong (tidigaste spelstopp),
+ * t.ex. NHL 01:00 framför kvällens EU när ingen omgång pågår.
  */
 export async function fetchActiveHockey9Round(): Promise<PoolxHockey9Round | null> {
   const open = await fetchHockey9Rounds();
-  return open[0] || null;
+  if (!open.length) return null;
+  const now = Date.now();
+  const liveOrClosed = open.filter((r) => {
+    const t = Date.parse(r.openTo);
+    if (Number.isFinite(t) && t <= now) return true;
+    return r.fixtures.some((f) =>
+      /PLAYING|LIVE|1P|2P|3P|OT|PERIOD/i.test(f.status || "")
+    );
+  });
+  if (liveOrClosed.length) {
+    // Redan sorterad: preference (EU/live) först
+    return liveOrClosed[0] || open[0] || null;
+  }
+  // Nästa omgång att tippa – tidigaste openTo
+  return (
+    [...open].sort(
+      (a, b) => Date.parse(a.openTo) - Date.parse(b.openTo)
+    )[0] || null
+  );
 }
