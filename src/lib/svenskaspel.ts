@@ -416,19 +416,49 @@ async function fetchDailyTopptipsetDraws(
   opts?: { compact?: boolean }
 ): Promise<RawDraw[]> {
   const latest = await findLatestTopptipsetDrawNumber();
-  // compact: färre omgångar (Mallar / snabb vy) – fortfarande dagens Open
-  const back = opts?.compact ? 8 : 14;
+  // compact: färre omgångar (Mallar) – men måste nå dagens Closed/"Spelas nu"
+  // bakom en kedja av framtida Open (annars hoppas t.ex. #4476 över).
+  const back = opts?.compact ? 18 : 24;
   const ahead = opts?.compact ? 2 : 3;
   const start = Math.max(1, latest - back);
   const end = latest + ahead;
   const numbers: number[] = [];
   for (let n = start; n <= end; n++) numbers.push(n);
 
-  const draws = (
-    await Promise.all(numbers.map((n) => fetchOptionalDraw("topptipset", n)))
-  ).filter((d): d is RawDraw => isOpenOrRecentResultDraw(d));
+  const fetched = await Promise.all(
+    numbers.map((n) => fetchOptionalDraw("topptipset", n))
+  );
+  const byNum = new Map<number, RawDraw>();
+  for (const d of fetched) {
+    if (d && isOpenOrRecentResultDraw(d)) byNum.set(d.drawNumber, d);
+  }
 
-  return draws;
+  // Som Powerplay: sondera bakom lägsta Open så tippstängd kupong alltid hittas
+  // även när många framtida Open fyller fönstret.
+  const openNums = [...byNum.values()]
+    .filter((d) => String(d.drawState || "") === "Open")
+    .map((d) => d.drawNumber)
+    .filter((n) => Number.isFinite(n));
+  const lowestOpen = openNums.length ? Math.min(...openNums) : latest;
+  const closedBack = opts?.compact ? 8 : 12;
+  const closedProbes: number[] = [];
+  for (
+    let n = lowestOpen - 1;
+    n >= Math.max(1, lowestOpen - closedBack);
+    n--
+  ) {
+    if (!byNum.has(n)) closedProbes.push(n);
+  }
+  if (closedProbes.length) {
+    const extra = await Promise.all(
+      closedProbes.map((n) => fetchOptionalDraw("topptipset", n))
+    );
+    for (const d of extra) {
+      if (d && isOpenOrRecentResultDraw(d)) byNum.set(d.drawNumber, d);
+    }
+  }
+
+  return [...byNum.values()];
 }
 
 /** Hitta senaste föräldra-drawNumber när list-API är tomt eller bara framtida. */
