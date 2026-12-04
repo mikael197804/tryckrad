@@ -5817,6 +5817,47 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
             </article>
           ))}
         </div>
+        {(bundle?.expertTips?.length || bundle?.expertTipAlerts?.length) ? (
+          <div className="h9-expert-tips" style={{ marginTop: "0.85rem" }}>
+            <h3 style={{ fontSize: "1.02rem", margin: "0 0 0.35rem" }}>
+              Öppna tippsajter · konsensus
+            </h3>
+            <p className="panel-lead" style={{ marginTop: 0 }}>
+              Samma hockeykällor som Powerplay (Hurbra, RekatOchKlart, Expressen,
+              Betii, Speltipssidan, HockeyNews). När minst två källor pekar samma
+              tecken vägs det in som starkare enkel.
+            </p>
+            {(bundle?.expertTips?.length ?? 0) > 0 ? (
+              <ul className="alert-list expert-tips">
+                {bundle!.expertTips!.map((t) => (
+                  <li key={`${t.eventNumber}-${t.kind}-${t.outcome}`}>
+                    <strong>
+                      {t.kind === "spik"
+                        ? "Spik"
+                        : t.kind === "fade"
+                          ? "Varning"
+                          : t.kind === "open"
+                            ? "Öppet kort"
+                            : "Gardering"}
+                      {t.kind !== "open" ? ` ${t.outcome}` : ""}
+                    </strong>{" "}
+                    · match {t.eventNumber} {t.description}
+                    {t.voteCount > 1
+                      ? ` · ${t.voteCount} källor (${t.sources.join(", ")})`
+                      : ` · ${t.sources.join(", ")}`}
+                    {t.kind === "open" ? ` · ${t.note}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="alert-list expert-tips">
+                {(bundle?.expertTipAlerts || []).slice(0, 4).map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
         <ul className="alert-list table-alerts" style={{ marginTop: "0.75rem" }}>
           {(tip.hockeyAlerts?.fatigueAlerts || []).slice(0, 6).map((a) => (
             <li key={a}>{a}</li>
@@ -8023,7 +8064,7 @@ export default function App() {
                     </h2>
                     <p className="panel-lead">
                       {product === "powerplay"
-                        ? "Spikar och varningar från öppna hockeykällor (Hurbra, RekatOchKlart, Expressen, Betii). När minst två källor pekar samma tecken vägs det in som starkare enkel. Nyckelspelare borta, tillbaka eller debut → öppet kort och gardering."
+                        ? "Spikar och varningar från öppna hockeykällor (Hurbra, RekatOchKlart, Expressen, Betii, Speltipssidan, HockeyNews). När minst två källor pekar samma tecken vägs det in som starkare enkel. Nyckelspelare borta, tillbaka eller debut → öppet kort och gardering."
                         : "Spikar och varningar från Sverige, England, världen, Afrika och Kina (KickOff, PredictZ, Forebet, SoccerTips ZA, TATASOCCER m.fl.). TATASOCCER översätts till svenska och vägs in i tippraden; starka kinesiska spikar kan låsa enkel. När minst två källor pekar samma tecken vägs det in tyngre. Nyckelspelare borta, tillbaka eller debut → öppet kort och gardering."}
                     </p>
                     {(draw.expertTips?.length ?? 0) > 0 && (

@@ -1,7 +1,8 @@
 /**
  * Hämtar öppna tippsajter från Sverige, England, världen, Afrika och Kina
- * (Hurbra, RoK, Expressen, Betii, KickOff, PredictZ, Forebet, SoccerTips ZA,
- * TATASOCCER …) och matchar spikar/varningar mot kupongens lag – samma idé som v75Tips.
+ * (Hurbra, RoK, Expressen, Betii, Speltipssidan, HockeyNews, KickOff, PredictZ,
+ * Forebet, SoccerTips ZA, TATASOCCER …) och matchar spikar/varningar mot
+ * kupongens lag – samma idé som v75Tips. Powerplay och Hockey 9 delar hockeykällor.
  */
 
 import type { MatchAnalysis, Outcome } from "./types";
@@ -447,7 +448,7 @@ function classifySnippet(
     return { kind: "fade", outcome };
   }
   if (
-    /spik|kassask[aå]p|bankare|banker|best\s+bet|strong\s+(?:tip|pick)|klar\s+favorit|främsta\s+spik|dagens\s+bästa|all\s+in|förtroendet\s+som\s+spik|singlad|spelvärd\s+singel|win\s+prediction|high\s+confidence|ai\s+pick/.test(
+    /spik|dunderspik|kassask[aå]p|bankare|banker|best\s+bet|strong\s+(?:tip|pick)|klar\s+favorit|främsta\s+spik|dagens\s+bästa|omg[åa]ngens\s+bästa|veckans\s+spik|all\s+in|förtroendet\s+som\s+spik|singlad|spelvärd\s+singel|win\s+prediction|high\s+confidence|ai\s+pick/.test(
       s
     )
   ) {
@@ -516,6 +517,13 @@ function extractHeadlineSpikes(
     if (!row) continue;
     const mark = row[1]!.toUpperCase();
     const snippet = row[0].replace(/\s+/g, " ").trim().slice(0, 180);
+    // Hoppa över live/facit-resultat ("Modo 7 – 1", "4-3 STR")
+    if (
+      /\d\s*[–\-]\s*\d/.test(snippet) &&
+      !/\b(1x2|12|1x|x2)\b/i.test(snippet)
+    ) {
+      continue;
+    }
     if (mark === "1" || mark === "2" || mark === "X") {
       out.push({
         source,
@@ -706,6 +714,7 @@ function findTeamMentions(
 ): ExpertTipMention[] {
   const out: ExpertTipMention[] = [
     ...extractHeadlineSpikes(text, matches, source, url, title),
+    ...extractSpeltipsColonSpikes(text, matches, source, url, title),
     ...extractOpenFromAbsence(text, matches, source, url, title),
     ...extractTwoLegSpikes(text, matches, source, url, title),
   ];
@@ -748,12 +757,14 @@ function findTeamMentions(
               continue;
             }
           }
-          // "Tips: 1" nära laget → spik även utan spik-ord
+          // "Tips: 1" / "Spel: 1" nära laget → spik även utan spik-ord
           if (
             kind === "mention" &&
-            /\btips\s*[:\-]?\s*[12x]\b/i.test(snippet)
+            /\b(?:tips|spel)\s*[:\-]?\s*[12x]\b/i.test(snippet)
           ) {
-            const tipM = snippet.match(/\btips\s*[:\-]?\s*([12x])\b/i);
+            const tipM = snippet.match(
+              /\b(?:tips|spel)\s*[:\-]?\s*([12x])\b/i
+            );
             const tipO = (tipM?.[1]?.toUpperCase() === "X"
               ? "X"
               : tipM?.[1]) as Outcome | undefined;
@@ -845,7 +856,104 @@ function powerplayUrls(d: ReturnType<typeof dateSlugs>): string[] {
     `https://www.rekatochklart.com/tips/powerplay/powerplay-tips-${String(d.day).padStart(2, "0")}-${String(d.month).padStart(2, "0")}/`,
     `https://www.expressen.se/sport/hockey/tips/`,
     "https://betii.se/powerplay-tips",
+    "https://speltipssidan.se/shl/",
+    "https://hockeynews.se/speltips",
   ];
+}
+
+/**
+ * Speltipssidan: "👉 Spel: 1 – Frölunda vinner", "veckans spik", tabellrader.
+ */
+function extractSpeltipsColonSpikes(
+  text: string,
+  matches: MatchAnalysis[],
+  source: string,
+  url: string,
+  title: string
+): ExpertTipMention[] {
+  const out: ExpertTipMention[] = [];
+  const playRe =
+    /(?:👉\s*)?Spel:\s*(1X2|X2|1X|12|[12Xx])\s*[–\-]\s*([A-Za-zÅÄÖåäöÉéÜü0-9][^.]{1,48}?)(?:\s+vinner|\s+eller|\s*$)/gi;
+  for (const m of text.matchAll(playRe)) {
+    const markRaw = m[1]!.toUpperCase();
+    const teamBit = m[2]!.replace(/\s+/g, " ").trim();
+    const snippet = m[0].replace(/\s+/g, " ").trim().slice(0, 180);
+    for (const match of matches) {
+      for (const side of [match.home.name, match.away.name] as const) {
+        const needles = teamNeedles(side);
+        if (!needles.some((n) => normalizeTeam(teamBit).includes(n))) {
+          continue;
+        }
+        if (markRaw === "1" || markRaw === "2" || markRaw === "X") {
+          const wantHome = markRaw === "1" && side === match.home.name;
+          const wantAway = markRaw === "2" && side === match.away.name;
+          if (!wantHome && !wantAway && markRaw !== "X") continue;
+          out.push({
+            source,
+            url,
+            title,
+            team: side,
+            eventNumber: match.eventNumber,
+            outcome: markRaw as Outcome,
+            kind: "spik",
+            snippet,
+          });
+        } else {
+          const outcome: Outcome | null =
+            markRaw === "1X" || markRaw === "12"
+              ? "1"
+              : markRaw === "X2"
+                ? "2"
+                : null;
+          out.push({
+            source,
+            url,
+            title,
+            team: side,
+            eventNumber: match.eventNumber,
+            outcome,
+            kind: "cover",
+            snippet,
+          });
+        }
+      }
+    }
+  }
+
+  // "⭐ Veckans spik Färjestad BK – 2" / "Omgångens bästa spel: Färjestad BK – 1"
+  // Undvik facit/recaps: "veckans spik höll … 3–1"
+  const headlineRe =
+    /(?:veckans\s+spik|omg[åa]ngens\s+bästa\s+spel)\s*[:\-]?\s*([A-Za-zÅÄÖåäöÉéÜü][A-Za-zÅÄÖåäöÉéÜü0-9\s\.\/]{0,40}?)\s*[–\-]\s*([12Xx])(?!\d)/gi;
+  for (const m of text.matchAll(headlineRe)) {
+    const teamBit = m[1]!.replace(/\s+/g, " ").trim();
+    const mark = m[2]!.toUpperCase() as Outcome;
+    const snippet = m[0].replace(/\s+/g, " ").trim().slice(0, 180);
+    if (
+      /\b(höll|slog|gick\s+in|föll|missade|rätt|fel)\b/i.test(snippet) ||
+      /\bhöll\b/i.test(teamBit)
+    ) {
+      continue;
+    }
+    for (const match of matches) {
+      for (const side of [match.home.name, match.away.name] as const) {
+        const needles = teamNeedles(side);
+        if (!needles.some((n) => normalizeTeam(teamBit).includes(n))) {
+          continue;
+        }
+        out.push({
+          source,
+          url,
+          title,
+          team: side,
+          eventNumber: match.eventNumber,
+          outcome: mark === "X" ? "X" : mark,
+          kind: "spik",
+          snippet,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 function topptipsetUrls(d: ReturnType<typeof dateSlugs>): string[] {
@@ -1563,6 +1671,142 @@ async function scrapeExpressenHockey(
   };
 }
 
+/** Speltipssidan SHL – tydliga "Spel: 1 – lag vinner"-rader (ej historik/nyheter). */
+async function scrapeSpeltipssidanHockey(
+  matches: MatchAnalysis[]
+): Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }> {
+  const urls = [
+    "https://speltipssidan.se/shl/",
+    "https://speltipssidan.se/nhl-hockey/",
+  ];
+  const mentions: ExpertTipMention[] = [];
+  let used = urls[0]!;
+  let lastTitle: string | null = null;
+  let anyOk = false;
+  for (const url of urls) {
+    const page = await fetchText(url);
+    if (!page.ok || page.text.length < 400) continue;
+    anyOk = true;
+    used = url;
+    lastTitle = titleFromHtml(page.text) || "Speltipssidan";
+    const text = stripHtml(page.text);
+    // Bara explicita tipprader – sidans historik/recaps ger annars falska "öppet kort"
+    mentions.push(
+      ...extractSpeltipsColonSpikes(
+        text,
+        matches,
+        "Speltipssidan",
+        url,
+        lastTitle
+      ),
+      ...extractHeadlineSpikes(text, matches, "Speltipssidan", url, lastTitle)
+    );
+  }
+  const seen = new Set<string>();
+  const deduped = mentions.filter((x) => {
+    const k = `${x.eventNumber}|${x.kind}|${x.outcome}|${normalizeTeam(x.team)}|${x.snippet.slice(0, 40)}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return {
+    mentions: deduped,
+    report: {
+      source: "Speltipssidan",
+      url: used,
+      ok: anyOk,
+      title: lastTitle,
+      note: deduped.length
+        ? `${deduped.length} tippträffar`
+        : anyOk
+          ? "Inga tippträffar"
+          : "Ingen öppen sida hittades",
+    },
+  };
+}
+
+/**
+ * HockeyNews (Andreas Eriksson m.fl.) – hubben /speltips + aktuella Powerplay-artiklar.
+ */
+async function scrapeHockeyNewsTips(
+  matches: MatchAnalysis[]
+): Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }> {
+  const hub = "https://hockeynews.se/speltips";
+  const page = await fetchText(hub);
+  if (!page.ok) {
+    return {
+      mentions: [],
+      report: {
+        source: "HockeyNews",
+        url: hub,
+        ok: false,
+        title: null,
+        note: `HTTP ${page.status}`,
+      },
+    };
+  }
+  const links = [
+    ...page.text.matchAll(/href="(\/speltips\/[^"#?]+)"/gi),
+  ]
+    .map((m) => `https://hockeynews.se${m[1]!}`)
+    .filter((u) =>
+      /powerplay|hockeyallsvensk|shl|dubbeln|oddset|hockey-?9|1x2|tipset/i.test(
+        u
+      )
+    );
+  const teamSlug = matches
+    .flatMap((m) => [m.home.name, m.away.name])
+    .map((n) =>
+      n
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+    );
+  const ranked = [...new Set(links)].sort((a, b) => {
+    const score = (u: string) => {
+      let s = /powerplay/i.test(u) ? 2 : 0;
+      if (teamSlug.some((t) => t.length > 3 && u.includes(t))) s += 1;
+      return s;
+    };
+    return score(b) - score(a);
+  });
+  const uniq = ranked.slice(0, 4);
+  const mentions: ExpertTipMention[] = [];
+  let lastTitle: string | null = titleFromHtml(page.text);
+  let used = hub;
+  // Bara tippartiklar (Powerplay m.m.) – hubbens nyhetslista ger brus
+  for (const url of uniq) {
+    const art = await fetchText(url);
+    if (!art.ok) continue;
+    used = url;
+    lastTitle = titleFromHtml(art.text);
+    mentions.push(
+      ...findTeamMentions(
+        stripHtml(art.text),
+        matches,
+        "HockeyNews",
+        url,
+        lastTitle || "HockeyNews"
+      )
+    );
+  }
+  return {
+    mentions,
+    report: {
+      source: "HockeyNews",
+      url: used,
+      ok: mentions.length > 0 || page.ok,
+      title: lastTitle,
+      note: mentions.length
+        ? `${mentions.length} lagträffar i ${uniq.length} artiklar`
+        : page.ok
+          ? "Inga lagträffar"
+          : `HTTP ${page.status}`,
+    },
+  };
+}
+
 function buildConsensus(
   mentions: ExpertTipMention[],
   matches: MatchAnalysis[]
@@ -1935,6 +2179,7 @@ export async function fetchPoolExpertTips(
 ): Promise<PoolExpertTipsResult> {
   if (
     product !== "powerplay" &&
+    product !== "hockey9" &&
     product !== "topptipset" &&
     product !== "stryktipset" &&
     product !== "europatipset"
@@ -1950,7 +2195,7 @@ export async function fetchPoolExpertTips(
     Promise<{ mentions: ExpertTipMention[]; report: ExpertTipSourceReport }>
   > = [];
 
-  if (product === "powerplay") {
+  if (product === "powerplay" || product === "hockey9") {
     jobs.push(
       scrapeFirstOk(
         powerplayUrls(d).filter((u) => u.includes("hurbra")),
@@ -1960,7 +2205,10 @@ export async function fetchPoolExpertTips(
     );
     jobs.push(
       scrapeFirstOk(
-        powerplayUrls(d).filter((u) => u.includes("rekatochklart")),
+        [
+          ...powerplayUrls(d).filter((u) => u.includes("rekatochklart")),
+          "https://www.rekatochklart.com/tips/powerplay/",
+        ],
         "RekatOchKlart",
         matches
       )
@@ -1973,6 +2221,8 @@ export async function fetchPoolExpertTips(
         matches
       )
     );
+    jobs.push(scrapeSpeltipssidanHockey(matches));
+    jobs.push(scrapeHockeyNewsTips(matches));
   } else {
     // Fotbollspooler – Sverige + England + världen + Afrika + Kina (TATASOCCER)
     jobs.push(

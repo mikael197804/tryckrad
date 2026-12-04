@@ -48,7 +48,12 @@ import {
   buildHockey9PoolBundle,
   type Hockey9PoolBundle,
 } from "./hockey9Bundle";
-import { fetchTataSoccerTips } from "./poolTips";
+import {
+  applyExpertTipsToMatches,
+  fetchPoolExpertTips,
+  fetchTataSoccerTips,
+} from "./poolTips";
+import { generateSystems } from "./systems";
 import {
   fetchActiveHockey9Round,
   poolxFixturesMatch,
@@ -2603,6 +2608,32 @@ export async function buildOddsetDayTip(opts?: {
         coupon: hockey9Coupon,
         candidates: enrichedCandidates,
       });
+      // Öppna tippsajter (samma källor som Powerplay) → spikar i tipprad/system
+      const expert = await fetchPoolExpertTips(
+        "hockey9",
+        hockey9Bundle.matches
+      ).catch(() => null);
+      if (expert && hockey9Bundle.matches.length) {
+        const applied = applyExpertTipsToMatches(
+          hockey9Bundle.matches,
+          expert.consensus
+        );
+        const systems = generateSystems(applied.matches, {
+          product: "hockey9",
+          netSale: hockey9Bundle.netSale,
+          rowPrice: hockey9Bundle.rowPrice,
+        });
+        hockey9Bundle = {
+          ...hockey9Bundle,
+          matches: applied.matches,
+          systems,
+          expertTips: expert.consensus,
+          expertTipAlerts: [...expert.summary, ...applied.alerts],
+        };
+        for (const a of applied.alerts.slice(0, 8)) {
+          hockeyPp.alerts.valueAlerts.push(a);
+        }
+      }
       // Synka folkstreck/analys – behåll rak tipprad (enkel 1/X/2), ej systemgardering
       if (hockey9Bundle.matches.length) {
         const byNum = new Map(

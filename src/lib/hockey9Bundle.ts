@@ -9,6 +9,7 @@ import { poolxFixturesMatch } from "./poolx";
 import { generateSystems } from "./systems";
 import type {
   Distribution,
+  ExpertSpikeTip,
   FatigueInfo,
   GeneratedSystem,
   GoalAnalysis,
@@ -233,6 +234,9 @@ export type Hockey9PoolBundle = {
   matches: MatchAnalysis[];
   systems: GeneratedSystem[];
   source: "1x2-tipset";
+  /** Spikar/varningar från öppna hockeytippsajter (samma lager som Powerplay). */
+  expertTips?: ExpertSpikeTip[];
+  expertTipAlerts?: string[];
 };
 
 /**
