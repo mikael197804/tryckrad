@@ -190,7 +190,7 @@ export type OddsetDayTip = {
   /** Officiell 1X2-Tipset (PoolX) Hockey 9-kupong när den hittats. */
   hockey9Coupon?: PoolxHockey9Round | null;
   /**
-   * PP/Topp-liknande bundle: 9 matcher med folkstreck + system 48–720 kr.
+   * PP/Topp-liknande bundle: 9 matcher med folkstreck + system 108–720 kr.
    */
   hockey9Bundle?: Hockey9PoolBundle | null;
   rules: string[];
@@ -2659,7 +2659,7 @@ export async function buildOddsetDayTip(opts?: {
         });
       }
       const safety =
-        hockey9Bundle.systems.find((s) => s.costKr === 48) ||
+        hockey9Bundle.systems.find((s) => s.costKr === 108) ||
         hockey9Bundle.systems[0];
       if (safety?.estimatedMaxPayoutKr != null) {
         hockeyPickEstimate = {
@@ -2750,7 +2750,7 @@ export async function buildOddsetDayTip(opts?: {
       "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
       "Nation/liga styr tänket: NHL ≠ SHL (paritet, kryss, resor, tabell); fotboll PL ≠ Allsvenskan ≠ Serie A (oddsband + tabell).",
       usedOfficialCoupon
-        ? `Hockey 9: samma upplägg som Powerplay/Topptipset men 9 matcher – officiell 1X2-Tipset-kupong, folkstreck, system 48–720 kr och omsättningspott.`
+        ? `Hockey 9: samma upplägg som Powerplay/Topptipset men 9 matcher – officiell 1X2-Tipset-kupong, folkstreck, system 108–720 kr och omsättningspott.`
         : `Hockey 9: jakt på 9 rätt först (hög konfidens/korta favoriter); utdelningsgolv ≥ ${MIN_PAYOUT_KR.toLocaleString("sv-SE")} kr därefter. Fallback när 1X2-Tipset-kupong saknas.`,
       "Lågmålskontroll: Ö1,5 ensamt räcker inte – Ö/U-stege, xG, P(≤1 mål), Under 2,5, BTTS och kryss måste stödja öppet spel.",
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",

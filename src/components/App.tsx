@@ -792,7 +792,7 @@ function drawToHistoryPicks(
   if (!started) return [];
 
   let systems = (draw.systems || []).filter(
-    (s) => s.costKr >= 48 && s.costKr <= 720
+    (s) => s.costKr >= 108 && s.costKr <= 720
   );
   // Powerplay + Topptipset: se till att 192 kr alltid sparas i resultat 8 h
   if (product === "powerplay" || product === "topptipset") {
@@ -801,9 +801,9 @@ function drawToHistoryPicks(
       const forced = (draw.systems || []).find((s) => s.costKr === 192);
       if (forced) systems = [...systems, forced];
     }
-    // I resultat: visa främst 192 kr (dagligt) + ev. 48 kr – inte alla system
+    // I resultat: visa främst 192 kr (dagligt) + ev. 108 kr – inte alla system
     systems = systems.filter(
-      (s) => s.costKr === 192 || s.costKr === 48
+      (s) => s.costKr === 192 || s.costKr === 108
     );
   }
   if (!systems.length) return [];
@@ -3016,7 +3016,9 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
     bundle?.netSale ??
     (coupon?.turnoverKr != null ? String(Math.round(coupon.turnoverKr)) : null);
   const seedSystem =
-    bundle?.systems?.find((s) => s.costKr === 48) || bundle?.systems?.[0] || null;
+    bundle?.systems?.find((s) => s.costKr === 108) ||
+    bundle?.systems?.[0] ||
+    null;
   const trackedByNum = useMemo(
     () => hockey9TrackedByEventNumber(tip),
     [tip.tracked, tip.selectedHockey1x2, tip.candidatesHockey1x2]
@@ -3486,7 +3488,7 @@ function Hockey9MyCouponView({ tip }: { tip: OddsetDayTip }) {
           onClick={resetToSeed}
           disabled={locked}
         >
-          Utgå från system 48 kr
+          Utgå från system 108 kr
         </button>
         <button
           type="button"
@@ -5880,12 +5882,12 @@ function Hockey9View({ tip }: { tip: OddsetDayTip }) {
           className="h9-systems-toggle"
           onClick={() => setShowSystems((v) => !v)}
         >
-          {showSystems ? "Dölj" : "Visa"} system 48–720 kr
+          {showSystems ? "Dölj" : "Visa"} system 108–720 kr
         </button>
         {showSystems && (
           <>
             <p className="panel-lead">
-              System på samma Hockey 9-kupong. 48 kr = säkerhetssystem.
+              System på samma Hockey 9-kupong. 108 kr = säkerhetssystem.
             </p>
             {systems.length > 0 ? (
               <>
@@ -8109,11 +8111,11 @@ export default function App() {
                       ? "M-system + R14"
                       : isStrykFamily(product)
                         ? "Systemspel (6) · R 4-4-144"
-                        : "System 48–720 kr"}
+                        : "System 108–720 kr"}
                   </h2>
                   <p className="panel-lead">
                     {product === "powerplay" || product === "topptipset"
-                      ? "48 kr är ett säkerhetssystem: gardering där det skakar, enkel bara vid stark odds/folk-konsensus. Siffran ~% är uppskattad chans till 8 rätt – inte garanti. "
+                      ? "108 kr är ett säkerhetssystem: gardering där det skakar, enkel bara vid stark odds/folk-konsensus. Siffran ~% är uppskattad chans till 8 rätt – inte garanti. "
                       : isStrykFamily(product)
                         ? "Sex systemspel: matematiska kuponger plus reducerat R 4-4-144 (4 hel · 4 halv · 5 spik, garanti 12 rätt om tecknen sitter). "
                         : product === "maltipset"

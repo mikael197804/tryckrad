@@ -52,7 +52,7 @@ export type HistoryPick = {
   resultNote: string | null;
   /** När spelet settlades (färdigt) – resultat visas 8 h efter detta. */
   settledAt?: string | null;
-  /** Systemkostnad 48–720 kr (null för Oddset). */
+  /** Systemkostnad 108–720 kr (null för Oddset). */
   costKr?: number | null;
 };
 
@@ -67,7 +67,7 @@ export type HistoryGameSummary = {
   lost: number;
   pending: number;
   live: number;
-  /** System 48–720 kr */
+  /** System 108–720 kr */
   costKr: number | null;
   /**
    * Systemresultat när allt är settlat:

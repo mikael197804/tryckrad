@@ -1,6 +1,6 @@
 /**
  * Hockey 9 som Powerplay/Topptipset: fast kupong (9 matcher), folkstreck,
- * system 48–720 kr och omsättningsbaserad utdelning – källa 1X2-Tipset/PoolX.
+ * system 108–720 kr och omsättningsbaserad utdelning – källa 1X2-Tipset/PoolX.
  */
 import { emptyLineup } from "./lineups";
 import type { OddsetCandidate } from "./oddset";
@@ -265,7 +265,7 @@ export function buildHockey9PoolBundle(args: {
   });
 
   // Tippraden (matches[].pick) lämnas som enkla 1/X/2 – samma som Powerplay.
-  // Systemets hel/halv-garderingar syns bara under System 48–720 kr.
+  // Systemets hel/halv-garderingar syns bara under System 108–720 kr.
 
   return {
     roundId: coupon.roundId,

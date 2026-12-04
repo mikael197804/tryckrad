@@ -14,12 +14,15 @@ import type {
   SystemPick,
 } from "./types";
 
-const MIN_COST = 48;
+const MIN_COST = 108;
 const MAX_COST = 720;
+
+/** Säkerhetssystem (lägsta nivå) – tidigare 48 kr. */
+export const SAFETY_SYSTEM_COST_KR = 108;
 
 /** Valid combination counts for 1 kr/rad with only halv (2) and hel (3). */
 const TARGET_COSTS = [
-  48, 72, 96, 144, 192, 216, 288, 384, 432, 576, 648,
+  108, 144, 192, 216, 288, 384, 432, 576, 648, 720,
 ] as const;
 
 type CoverPlan = "enkel" | "halv" | "hel";
@@ -535,7 +538,7 @@ function riskFromHitPct(hitPct: number, cost: number): GeneratedSystem["risk"] {
 }
 
 function systemName(cost: number, hitPct: number, index: number): string {
-  if (cost === 48) {
+  if (cost === SAFETY_SYSTEM_COST_KR) {
     return hitPct >= 70
       ? `Säkerhet ${cost} kr`
       : `Skarp säkerhet ${cost} kr`;
@@ -812,7 +815,7 @@ function buildSystemForCost(
     : "";
 
   const safetyNote =
-    cost === 48
+    cost === SAFETY_SYSTEM_COST_KR
       ? `Jakt på ${matches.length} rätt: hel/halv där det skakar, enkel bara vid stark konsensus (svagaste enkel ~${Math.round(minEnkel * 100)}%). Utdelningslyft blockeras så tipset inte byts till långodds.`
       : cost === DAILY_SYSTEM_COST_KR
         ? `Dagligt system ${DAILY_SYSTEM_COST_KR} kr (${hel} hel · ${halv} halv · ${enklar.length} enkel) – jakt på ${matches.length} rätt, sparas i resultat 8 h.`
@@ -861,7 +864,7 @@ export type GenerateSystemsOptions = {
 };
 
 /**
- * Bygg system 48–720 kr. För 48 kr (Powerplay/Topptipset) maximeras
+ * Bygg system 108–720 kr. För 108 kr (Powerplay/Topptipset/Hockey 9) maximeras
  * uppskattad träffsannolikhet via djupare p-modell och optimal gardering.
  * 192 kr tvingas alltid med (dagligt PP/Topp-resultat 8 h).
  * Stryk/Europa: 6 systemspel inkl. R 4-4-144 (ersätter matematiskt 144 kr).
@@ -879,13 +882,13 @@ export function generateSystems(
   // Stryk/Europa: 5 M-system + R 4-4-144 = 6 spel
   const maxMathSystems = isStryk ? 5 : 5;
 
-  // 48 först – säkerhetsfokus för PP/Topp; 192 alltid (dagligt resultat)
+  // 108 först – säkerhetsfokus för PP/Topp/H9; 192 alltid (dagligt resultat)
   // Stryk/Europa: hoppa M-144 (ersätts av R 4-4-144)
   const preferred = isStryk
-    ? [48, 96, 72, 192, 288, 432]
-    : [48, 96, 72, 144, 192, 288, 432, 576];
+    ? [108, 192, 288, 432, 576]
+    : [108, 144, 192, 288, 432, 576, 720];
   if (matches.length >= 13 && !isStryk) {
-    preferred.push(64, 108, 162, 216, 324, 486, 729);
+    preferred.push(162, 216, 324, 486);
   }
   const systems: GeneratedSystem[] = [];
   const used = new Set<number>();
@@ -898,6 +901,7 @@ export function generateSystems(
 
   for (const target of preferred) {
     if (used.has(target)) continue;
+    if (target < MIN_COST || target > MAX_COST) continue;
     const built = buildSystemForCost(
       matches,
       target,
@@ -963,8 +967,10 @@ export function generateSystems(
     const ap = a.estimatedMaxPayoutKr ?? 0;
     const bp = b.estimatedMaxPayoutKr ?? 0;
     if (ap !== bp) return bp - ap;
-    if (a.costKr === 48 && b.costKr !== 48) return -1;
-    if (b.costKr === 48 && a.costKr !== 48) return 1;
+    if (a.costKr === SAFETY_SYSTEM_COST_KR && b.costKr !== SAFETY_SYSTEM_COST_KR)
+      return -1;
+    if (b.costKr === SAFETY_SYSTEM_COST_KR && a.costKr !== SAFETY_SYSTEM_COST_KR)
+      return 1;
     if (a.costKr === DAILY_SYSTEM_COST_KR && b.costKr !== DAILY_SYSTEM_COST_KR)
       return -1;
     if (b.costKr === DAILY_SYSTEM_COST_KR && a.costKr !== DAILY_SYSTEM_COST_KR)

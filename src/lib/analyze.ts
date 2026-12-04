@@ -345,7 +345,7 @@ function buildPick(
     );
   } else {
     pick = [top.o, second.o];
-    reasons.push("medelstark favorit – halv för att skydda 48 kr-system");
+    reasons.push("medelstark favorit – halv för att skydda 108 kr-system");
   }
 
   if (homeFatigue.level === "high" || awayFatigue.level === "high") {

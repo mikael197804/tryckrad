@@ -1,6 +1,6 @@
 # Mikael’s tips
 
-Analyserar Svenska Spels Powerplay och Topptipset **per speltillfälle** – odds, tabelläge, vilomotiv, artiklar och system 48–720 kr.
+Analyserar Svenska Spels Powerplay och Topptipset **per speltillfälle** – odds, tabelläge, vilomotiv, artiklar och system 108–720 kr.
 
 ## Live
 
