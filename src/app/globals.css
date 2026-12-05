@@ -1416,21 +1416,51 @@ a.product-btn:hover {
   background: rgba(120, 200, 255, 0.06);
 }
 
-.oddset-match-search .oddset-search-label {
+/* Låst sökfält under produktmenyn på Oddset */
+.oddset-search-sticky {
+  position: sticky;
+  top: max(3.55rem, calc(3.15rem + env(safe-area-inset-top)));
+  z-index: 45;
+  margin: 0 0 0.85rem;
+  padding: 0.55rem 0 0.65rem;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 19, 31, 0.98) 0%,
+    rgba(7, 19, 31, 0.94) 70%,
+    rgba(7, 19, 31, 0.88) 100%
+  );
+  border-bottom: 1px solid rgba(154, 210, 230, 0.18);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
+}
+
+.oddset-search-sticky-inner {
+  width: min(1180px, 100%);
+  margin: 0 auto;
+}
+
+.oddset-search-sticky-title {
   display: block;
-  margin: 0.35rem 0 0.35rem;
-  font-size: 0.85rem;
-  opacity: 0.85;
+  margin: 0 0 0.35rem;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.oddset-search-sticky-lead {
+  margin: 0;
+  font-size: 0.88rem;
 }
 
 .oddset-search-input {
   width: 100%;
-  max-width: 36rem;
   box-sizing: border-box;
   padding: 0.7rem 0.9rem;
   border-radius: 10px;
   border: 1px solid rgba(223, 247, 234, 0.22);
-  background: rgba(8, 22, 16, 0.55);
+  background: rgba(8, 22, 16, 0.72);
   color: inherit;
   font: inherit;
   font-size: 1rem;
@@ -1444,12 +1474,13 @@ a.product-btn:hover {
 
 .oddset-search-results {
   list-style: none;
-  margin: 0.75rem 0 0;
+  margin: 0.45rem 0 0;
   padding: 0;
-  max-height: 14rem;
+  max-height: min(40vh, 14rem);
   overflow: auto;
   border: 1px solid rgba(223, 247, 234, 0.12);
   border-radius: 10px;
+  background: rgba(8, 22, 16, 0.92);
 }
 
 .oddset-search-empty {

@@ -5979,70 +5979,70 @@ function OddsetMatchSearch({
 
   if (!assessments.length) {
     return (
-      <section className="panel oddset-match-search">
-        <h2>Sök match · bedömning</h2>
-        <p className="panel-lead">
-          Inga analyserade fotbollsmatcher just nu. Uppdatera Oddset när
-          marknader finns.
-        </p>
-      </section>
+      <div className="oddset-search-sticky" role="search">
+        <div className="oddset-search-sticky-inner">
+          <span className="oddset-search-sticky-title">Sök match</span>
+          <p className="panel-lead oddset-search-sticky-lead">
+            Inga analyserade fotbollsmatcher just nu.
+          </p>
+        </div>
+      </div>
     );
   }
 
   return (
-    <section className="panel oddset-match-search">
-        <h2>Sök match · mål, gula kort &amp; hörnor</h2>
-      <p className="panel-lead">
-        Sök bland {assessments.length} analyserade matcher. Bedöm Ö1,5/Ö2,5,
-        BTTS, 1X2, rött kort, antal gula kort och hörnor – inte bara tipplistan.
-      </p>
-      <label className="oddset-search-label" htmlFor="oddset-match-q">
-        Match eller liga
-      </label>
-      <input
-        id="oddset-match-q"
-        type="search"
-        className="oddset-search-input"
-        placeholder="t.ex. Arsenal, Allsvenskan, City…"
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setSelectedId(null);
-        }}
-        autoComplete="off"
-      />
-      <ul className="oddset-search-results" role="listbox">
-        {filtered.length === 0 ? (
-          <li className="oddset-search-empty">Inga träffar.</li>
-        ) : (
-          filtered.map((m) => {
-            const active = selected?.eventId === m.eventId;
-            return (
-              <li key={m.eventId}>
-                <button
-                  type="button"
-                  className={`oddset-search-row${active ? " active" : ""}`}
-                  onClick={() => setSelectedId(m.eventId)}
-                >
-                  <span className="oddset-search-match">
-                    {m.home} – {m.away}
-                  </span>
-                  <span className="oddset-search-meta">
-                    {fmtTime(m.kickoff)} · {m.league}
-                    {m.cards.overLine != null
-                      ? ` · gula Ö${String(m.cards.overLine).replace(".", ",")}`
-                      : ""}
-                    {m.highlights[0] ? ` · ${m.highlights[0]}` : ""}
-                  </span>
-                </button>
-              </li>
-            );
-          })
-        )}
-      </ul>
+    <>
+      <div className="oddset-search-sticky" role="search">
+        <div className="oddset-search-sticky-inner">
+          <label className="oddset-search-sticky-title" htmlFor="oddset-match-q">
+            Sök match · mål, gula kort &amp; hörnor
+          </label>
+          <input
+            id="oddset-match-q"
+            type="search"
+            className="oddset-search-input"
+            placeholder={`Sök bland ${assessments.length} matcher – t.ex. Arsenal, Allsvenskan…`}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedId(null);
+            }}
+            autoComplete="off"
+          />
+          <ul className="oddset-search-results" role="listbox">
+            {filtered.length === 0 ? (
+              <li className="oddset-search-empty">Inga träffar.</li>
+            ) : (
+              filtered.map((m) => {
+                const active = selected?.eventId === m.eventId;
+                return (
+                  <li key={m.eventId}>
+                    <button
+                      type="button"
+                      className={`oddset-search-row${active ? " active" : ""}`}
+                      onClick={() => setSelectedId(m.eventId)}
+                    >
+                      <span className="oddset-search-match">
+                        {m.home} – {m.away}
+                      </span>
+                      <span className="oddset-search-meta">
+                        {fmtTime(m.kickoff)} · {m.league}
+                        {m.cards.overLine != null
+                          ? ` · gula Ö${String(m.cards.overLine).replace(".", ",")}`
+                          : ""}
+                        {m.highlights[0] ? ` · ${m.highlights[0]}` : ""}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+        </div>
+      </div>
 
       {selected && (
-        <article className="oddset-assessment-card">
+        <article className="oddset-assessment-card panel">
           <header className="oddset-assessment-head">
             <div>
               <strong>
@@ -6184,7 +6184,7 @@ function OddsetMatchSearch({
           </div>
         </article>
       )}
-    </section>
+    </>
   );
 }
 
