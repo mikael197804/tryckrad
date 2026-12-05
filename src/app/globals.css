@@ -1416,6 +1416,125 @@ a.product-btn:hover {
   background: rgba(120, 200, 255, 0.06);
 }
 
+.oddset-match-search .oddset-search-label {
+  display: block;
+  margin: 0.35rem 0 0.35rem;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
+.oddset-search-input {
+  width: 100%;
+  max-width: 36rem;
+  box-sizing: border-box;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(223, 247, 234, 0.22);
+  background: rgba(8, 22, 16, 0.55);
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+}
+
+.oddset-search-input:focus {
+  outline: none;
+  border-color: rgba(120, 200, 255, 0.55);
+  box-shadow: 0 0 0 2px rgba(120, 200, 255, 0.15);
+}
+
+.oddset-search-results {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  max-height: 14rem;
+  overflow: auto;
+  border: 1px solid rgba(223, 247, 234, 0.12);
+  border-radius: 10px;
+}
+
+.oddset-search-empty {
+  padding: 0.75rem 0.9rem;
+  opacity: 0.75;
+  font-size: 0.92rem;
+}
+
+.oddset-search-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  text-align: left;
+  padding: 0.65rem 0.85rem;
+  border: 0;
+  border-bottom: 1px solid rgba(223, 247, 234, 0.08);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.oddset-search-row:hover,
+.oddset-search-row.active {
+  background: rgba(120, 200, 255, 0.08);
+}
+
+.oddset-search-row:last-child {
+  border-bottom: none;
+}
+
+.oddset-search-match {
+  font-weight: 650;
+}
+
+.oddset-search-meta {
+  font-size: 0.86rem;
+  opacity: 0.82;
+}
+
+.oddset-assessment-card {
+  margin-top: 0.9rem;
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  border: 1px solid rgba(120, 200, 255, 0.22);
+  background: rgba(10, 28, 20, 0.45);
+}
+
+.oddset-assessment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.oddset-assessment-head .oddset-link {
+  margin-top: 0;
+}
+
+.oddset-assessment-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem 1rem;
+  margin-top: 0.65rem;
+}
+
+.oddset-assessment-block h3 {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+}
+
+.oddset-assessment-block .reason {
+  margin: 0 0 0.35rem;
+}
+
+@media (max-width: 720px) {
+  .oddset-assessment-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .oddset-cards-top .oddset-cards-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

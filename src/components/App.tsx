@@ -1,11 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import BackgroundMusic from "./BackgroundMusic";
 import type {
   OddsetCandidate,
   OddsetDayTip,
   OddsetLesson,
+  OddsetMatchAssessment,
   OddsetTrackedTip,
 } from "../lib/oddset";
 import {
@@ -5935,6 +5943,208 @@ function sortOddsetByKickoff<T extends { kickoff: string; score?: number }>(
   );
 }
 
+function OddsetMatchSearch({
+  assessments,
+}: {
+  assessments: OddsetMatchAssessment[];
+}) {
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+
+  const filtered = useMemo(() => {
+    if (!assessments.length) return [];
+    if (!deferredQuery) {
+      return assessments.slice(0, 12);
+    }
+    const tokens = deferredQuery.split(/\s+/).filter(Boolean);
+    return assessments
+      .filter((m) => {
+        const hay =
+          `${m.home} ${m.away} ${m.league} ${m.country}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      })
+      .slice(0, 24);
+  }, [assessments, deferredQuery]);
+
+  const selected =
+    assessments.find((m) => m.eventId === selectedId) ||
+    (filtered.length === 1 ? filtered[0] : null);
+
+  useEffect(() => {
+    if (selectedId != null && !assessments.some((m) => m.eventId === selectedId)) {
+      setSelectedId(null);
+    }
+  }, [assessments, selectedId]);
+
+  if (!assessments.length) {
+    return (
+      <section className="panel oddset-match-search">
+        <h2>Sök match · bedömning</h2>
+        <p className="panel-lead">
+          Inga analyserade fotbollsmatcher just nu. Uppdatera Oddset när
+          marknader finns.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="panel oddset-match-search">
+      <h2>Sök match · mål, kort &amp; hörnor</h2>
+      <p className="panel-lead">
+        Sök bland {assessments.length} analyserade matcher. Bedöm Ö1,5/Ö2,5,
+        BTTS, 1X2, rött kort, antal kort och hörnor – inte bara tipplistan.
+      </p>
+      <label className="oddset-search-label" htmlFor="oddset-match-q">
+        Match eller liga
+      </label>
+      <input
+        id="oddset-match-q"
+        type="search"
+        className="oddset-search-input"
+        placeholder="t.ex. Arsenal, Allsvenskan, City…"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setSelectedId(null);
+        }}
+        autoComplete="off"
+      />
+      <ul className="oddset-search-results" role="listbox">
+        {filtered.length === 0 ? (
+          <li className="oddset-search-empty">Inga träffar.</li>
+        ) : (
+          filtered.map((m) => {
+            const active = selected?.eventId === m.eventId;
+            return (
+              <li key={m.eventId}>
+                <button
+                  type="button"
+                  className={`oddset-search-row${active ? " active" : ""}`}
+                  onClick={() => setSelectedId(m.eventId)}
+                >
+                  <span className="oddset-search-match">
+                    {m.home} – {m.away}
+                  </span>
+                  <span className="oddset-search-meta">
+                    {fmtTime(m.kickoff)} · {m.league}
+                    {m.highlights[0] ? ` · ${m.highlights[0]}` : ""}
+                  </span>
+                </button>
+              </li>
+            );
+          })
+        )}
+      </ul>
+
+      {selected && (
+        <article className="oddset-assessment-card">
+          <header className="oddset-assessment-head">
+            <div>
+              <strong>
+                {selected.home} – {selected.away}
+              </strong>
+              <div className="reason">
+                {fmtTime(selected.kickoff)} · {selected.league}
+                {selected.country ? ` · ${selected.country}` : ""}
+              </div>
+            </div>
+            <a
+              className="oddset-link"
+              href={selected.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Öppna Oddset
+            </a>
+          </header>
+
+          {selected.highlights.length > 0 && (
+            <div className="match-card-flags">
+              {selected.highlights.slice(0, 5).map((h) => (
+                <span key={h} className="ctx-pill value-admin high">
+                  {h}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="oddset-assessment-grid">
+            <div className="oddset-assessment-block">
+              <h3>1X2</h3>
+              <p className="reason">
+                1 {fmtOdds(selected.matchOdds.one)} · X{" "}
+                {fmtOdds(selected.matchOdds.x)} · 2{" "}
+                {fmtOdds(selected.matchOdds.two)}
+              </p>
+            </div>
+            <div className="oddset-assessment-block">
+              <h3>Mål</h3>
+              <p className="reason">{selected.goals.note}</p>
+              <div className="match-card-meta">
+                <span className="odds">
+                  Ö1,5 {fmtOdds(selected.goals.odds15)}
+                </span>
+                <span className="odds">
+                  Ö2,5 {fmtOdds(selected.goals.odds25)}
+                </span>
+                <span className="odds">
+                  U2,5 {fmtOdds(selected.goals.under25)}
+                </span>
+                <span className="odds">
+                  BTTS Ja {fmtOdds(selected.goals.bttsYes)}
+                </span>
+              </div>
+            </div>
+            <div className="oddset-assessment-block">
+              <h3>Rött kort &amp; antal kort</h3>
+              <p className="reason">{selected.redCard.note}</p>
+              <p className="reason">{selected.cards.note}</p>
+              <div className="match-card-flags">
+                <RivalryPill
+                  level={selected.rivalry.level}
+                  note={selected.rivalry.note}
+                />
+                <RedCardPill
+                  level={selected.redCard.level}
+                  note={selected.redCard.note}
+                  probabilityPct={selected.redCard.probabilityPct}
+                />
+              </div>
+            </div>
+            <div className="oddset-assessment-block">
+              <h3>Hörnor</h3>
+              <p className="reason">{selected.corners.note}</p>
+              <div className="match-card-meta">
+                <span className="odds">
+                  Ö{" "}
+                  {selected.corners.overLine != null
+                    ? String(selected.corners.overLine).replace(".", ",")
+                    : "–"}{" "}
+                  {fmtOdds(selected.corners.overOdds)}
+                </span>
+                <span className="odds">
+                  U {fmtOdds(selected.corners.underOdds)}
+                </span>
+                <span className="odds">
+                  Flest 1 {fmtOdds(selected.corners.mostHome)}
+                </span>
+                <span className="odds">
+                  X {fmtOdds(selected.corners.mostDraw)}
+                </span>
+                <span className="odds">
+                  2 {fmtOdds(selected.corners.mostAway)}
+                </span>
+              </div>
+            </div>
+          </div>
+        </article>
+      )}
+    </section>
+  );
+}
+
 function OddsetView({ tip }: { tip: OddsetDayTip }) {
   const picksPerDay = tip.picksPerDay ?? 5;
   const picksCards = tip.picksCards ?? 5;
@@ -5999,6 +6209,8 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
 
   return (
     <div className="rise">
+      <OddsetMatchSearch assessments={tip.matchAssessments || []} />
+
       <section className="panel panel-systems oddset-cards-top">
         <h2>Korttips · rött &amp; gula</h2>
         <p className="panel-lead">
