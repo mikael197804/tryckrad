@@ -5991,10 +5991,10 @@ function OddsetMatchSearch({
 
   return (
     <section className="panel oddset-match-search">
-      <h2>Sök match · mål, kort &amp; hörnor</h2>
+        <h2>Sök match · mål, gula kort &amp; hörnor</h2>
       <p className="panel-lead">
         Sök bland {assessments.length} analyserade matcher. Bedöm Ö1,5/Ö2,5,
-        BTTS, 1X2, rött kort, antal kort och hörnor – inte bara tipplistan.
+        BTTS, 1X2, rött kort, antal gula kort och hörnor – inte bara tipplistan.
       </p>
       <label className="oddset-search-label" htmlFor="oddset-match-q">
         Match eller liga
@@ -6029,6 +6029,9 @@ function OddsetMatchSearch({
                   </span>
                   <span className="oddset-search-meta">
                     {fmtTime(m.kickoff)} · {m.league}
+                    {m.cards.overLine != null
+                      ? ` · gula Ö${String(m.cards.overLine).replace(".", ",")}`
+                      : ""}
                     {m.highlights[0] ? ` · ${m.highlights[0]}` : ""}
                   </span>
                 </button>
@@ -6098,9 +6101,49 @@ function OddsetMatchSearch({
               </div>
             </div>
             <div className="oddset-assessment-block">
-              <h3>Rött kort &amp; antal kort</h3>
-              <p className="reason">{selected.redCard.note}</p>
+              <h3>Antal gula kort</h3>
+              <p className="reason">
+                {selected.cards.overLine != null
+                  ? `Linje ${String(selected.cards.overLine).replace(".", ",")} gula/kort (Oddset Antal kort)`
+                  : "Ingen linje just nu"}
+                {selected.cards.overProbPct != null
+                  ? ` · ~${selected.cards.overProbPct}% chans över`
+                  : ""}
+              </p>
               <p className="reason">{selected.cards.note}</p>
+              <div className="match-card-meta">
+                <span className="odds">
+                  Ö{" "}
+                  {selected.cards.overLine != null
+                    ? String(selected.cards.overLine).replace(".", ",")
+                    : "–"}{" "}
+                  {fmtOdds(selected.cards.overOdds)}
+                </span>
+                <span className="odds">
+                  U {fmtOdds(selected.cards.underOdds)}
+                </span>
+                {selected.cards.overProbPct != null && (
+                  <span className="odds">
+                    P(över) {selected.cards.overProbPct}%
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="oddset-assessment-block">
+              <h3>Rött kort</h3>
+              <p className="reason">{selected.redCard.note}</p>
+              <div className="match-card-meta">
+                <span className="odds">
+                  Ja{" "}
+                  {fmtOdds(selected.redCard.oddsYes)}
+                </span>
+                <span className="odds">
+                  Risk{" "}
+                  {selected.redCard.probabilityPct != null
+                    ? `${selected.redCard.probabilityPct}%`
+                    : "–"}
+                </span>
+              </div>
               <div className="match-card-flags">
                 <RivalryPill
                   level={selected.rivalry.level}

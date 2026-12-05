@@ -125,10 +125,13 @@ export type OddsetMatchAssessment = {
     over15ProbPct: number | null;
     note: string;
   };
+  /** Oddset “Antal kort” ≈ antal gula (+röda räknas in). */
   cards: {
     overLine: number | null;
     overOdds: number | null;
     underOdds: number | null;
+    /** Ungefärlig chans att gå över linjen (gula/kort). */
+    overProbPct: number | null;
     note: string;
   };
   corners: {
@@ -2064,17 +2067,36 @@ function buildMatchAssessment(
     goalParts.push(`BTTS Ja @ ${fmtOddSv(markets.bttsYes)}`);
   }
 
+  let cardsOverProbPct: number | null = null;
+  if (
+    markets.totalCardsOver &&
+    markets.totalCardsOver.odds > 1 &&
+    markets.totalCardsUnder &&
+    markets.totalCardsUnder.line === markets.totalCardsOver.line &&
+    markets.totalCardsUnder.odds > 1
+  ) {
+    const a = 1 / markets.totalCardsOver.odds;
+    const b = 1 / markets.totalCardsUnder.odds;
+    cardsOverProbPct = Math.round((100 * a) / (a + b));
+  } else if (markets.totalCardsOver && markets.totalCardsOver.odds > 1) {
+    cardsOverProbPct = Math.round(
+      Math.min(88, (100 / markets.totalCardsOver.odds) * 1.03)
+    );
+  }
+
   const cardParts: string[] = [];
   if (markets.totalCardsOver) {
     cardParts.push(
-      `Ö${String(markets.totalCardsOver.line).replace(".", ",")} @ ${fmtOddSv(markets.totalCardsOver.odds)}`
+      `Gula/kort linje ${String(markets.totalCardsOver.line).replace(".", ",")} · Över @ ${fmtOddSv(markets.totalCardsOver.odds)}`
     );
   }
   if (markets.totalCardsUnder && markets.totalCardsOver) {
-    cardParts.push(`U @ ${fmtOddSv(markets.totalCardsUnder.odds)}`);
+    cardParts.push(
+      `Under @ ${fmtOddSv(markets.totalCardsUnder.odds)}`
+    );
   }
-  if (redCard.probabilityPct != null) {
-    cardParts.push(`rött ~${redCard.probabilityPct}%`);
+  if (cardsOverProbPct != null) {
+    cardParts.push(`P(över)≈${cardsOverProbPct}%`);
   }
 
   const cornerParts: string[] = [];
@@ -2106,7 +2128,13 @@ function buildMatchAssessment(
     markets.totalCardsOver.line >= 4 &&
     markets.totalCardsOver.odds <= 1.85
   ) {
-    highlights.push("Fysisk kortmatch");
+    highlights.push(
+      `Många gula kort (Ö${String(markets.totalCardsOver.line).replace(".", ",")})`
+    );
+  } else if (markets.totalCardsOver && cardsOverProbPct != null && cardsOverProbPct >= 58) {
+    highlights.push(
+      `Gula kort Ö${String(markets.totalCardsOver.line).replace(".", ",")} (~${cardsOverProbPct}%)`
+    );
   }
   if (
     markets.totalCornersOver &&
@@ -2163,7 +2191,10 @@ function buildMatchAssessment(
       overLine: markets.totalCardsOver?.line ?? null,
       overOdds: markets.totalCardsOver?.odds ?? null,
       underOdds: markets.totalCardsUnder?.odds ?? null,
-      note: cardParts.join(" · ") || "Ingen kortlinje",
+      overProbPct: cardsOverProbPct,
+      note:
+        cardParts.join(" · ") ||
+        "Ingen marknad för antal gula kort just nu",
     },
     corners: {
       overLine: markets.totalCornersOver?.line ?? null,
