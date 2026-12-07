@@ -5950,6 +5950,47 @@ type OddsetTipMatchRow = {
   assessment: OddsetMatchAssessment | null;
 };
 
+function oddsetFootballTipCandidates(tip: OddsetDayTip): {
+  tips: OddsetCandidate[];
+  trackedByKey: Map<string, OddsetTrackedTip>;
+} {
+  const tracked = (tip.tracked || []).filter((t) => t.sport !== "hockey");
+  const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
+  const tips = [
+    ...filterOpenOddsetTips(
+      sortOddsetByKickoff(tip.selected || []),
+      trackedByKey
+    ),
+    ...filterOpenOddsetTips(
+      sortOddsetByKickoff(tip.selected1x2 || []),
+      trackedByKey
+    ),
+    ...filterOpenOddsetTips(
+      sortOddsetByKickoff(tip.selectedRedCard || []),
+      trackedByKey
+    ),
+    ...filterOpenOddsetTips(
+      sortOddsetByKickoff(tip.selectedYellowCards || []),
+      trackedByKey
+    ),
+  ];
+  return { tips, trackedByKey };
+}
+
+function OddsetTopSearch({ tip }: { tip: OddsetDayTip }) {
+  const { tips, trackedByKey } = useMemo(
+    () => oddsetFootballTipCandidates(tip),
+    [tip]
+  );
+  return (
+    <OddsetMatchSearch
+      tip={tip}
+      tipCandidates={tips}
+      trackedByKey={trackedByKey}
+    />
+  );
+}
+
 function OddsetMatchSearch({
   tip,
   tipCandidates,
@@ -6344,19 +6385,8 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
     trackedByKey
   );
 
-  const tipCandidatesForSearch = useMemo(
-    () => [...picks, ...picks1x2, ...picksRed, ...picksYellow],
-    [picks, picks1x2, picksRed, picksYellow]
-  );
-
   return (
     <div className="rise">
-      <OddsetMatchSearch
-        tip={tip}
-        tipCandidates={tipCandidatesForSearch}
-        trackedByKey={trackedByKey}
-      />
-
       <section className="panel panel-systems oddset-cards-top">
         <h2>Korttips · rött &amp; gula</h2>
         <p className="panel-lead">
@@ -7909,17 +7939,23 @@ export default function App() {
         </div>
       </div>
 
-      <header className="brand-bar">
+      {product === "oddset" && oddset && !contentPending && !error && (
+        <OddsetTopSearch tip={oddset} />
+      )}
+
+      <header className={`brand-bar${product === "oddset" ? " brand-bar-compact" : ""}`}>
         <div>
           <h1 className="brand-mark">
             Mikael’s <span>tips</span>
           </h1>
-          <p className="brand-tag">
-            Tips uppdateras när du öppnar appen (PP/Topp golv 2 000 kr, övriga
-            3 000 kr). Tryck på Gamla resultat för rätt/fel – syns 8 h efter
-            start/klart. Powerplay/Topptipset lär av missar. Stryk/Mål:
-            lagnyheter ca 15 min före avspark.
-          </p>
+          {product !== "oddset" && (
+            <p className="brand-tag">
+              Tips uppdateras när du öppnar appen (PP/Topp golv 2 000 kr, övriga
+              3 000 kr). Tryck på Gamla resultat för rätt/fel – syns 8 h efter
+              start/klart. Powerplay/Topptipset lär av missar. Stryk/Mål:
+              lagnyheter ca 15 min före avspark.
+            </p>
+          )}
         </div>
         <div className="meta-chip">
           {authUser && (

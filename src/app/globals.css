@@ -121,6 +121,17 @@ select {
   padding-bottom: 1.25rem;
 }
 
+.brand-bar-compact {
+  align-items: center;
+  margin-top: 0.35rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
+}
+
+.brand-bar-compact .brand-mark {
+  font-size: clamp(1.35rem, 3vw, 1.85rem);
+}
+
 #analysis-tips {
   scroll-margin-top: 4.5rem;
 }
@@ -1416,13 +1427,17 @@ a.product-btn:hover {
   background: rgba(120, 200, 255, 0.06);
 }
 
-/* Låst sökfält under produktmenyn på Oddset */
+/* Sökfält högst upp på Oddset – sticky direkt under produktmenyn */
 .oddset-search-sticky {
   position: sticky;
   top: max(3.55rem, calc(3.15rem + env(safe-area-inset-top)));
   z-index: 45;
-  margin: 0 0 0.85rem;
-  padding: 0.55rem 0 0.65rem;
+  width: 100vw;
+  max-width: 100vw;
+  margin: -0.35rem 0 0.65rem;
+  margin-left: calc(50% - 50vw);
+  padding: 0.55rem max(1rem, env(safe-area-inset-right)) 0.65rem
+    max(1rem, env(safe-area-inset-left));
   background: linear-gradient(
     180deg,
     rgba(7, 19, 31, 0.98) 0%,
@@ -1432,6 +1447,7 @@ a.product-btn:hover {
   border-bottom: 1px solid rgba(154, 210, 230, 0.18);
   backdrop-filter: blur(10px);
   box-shadow: 0 10px 22px rgba(0, 0, 0, 0.28);
+  box-sizing: border-box;
 }
 
 .oddset-search-sticky-inner {
