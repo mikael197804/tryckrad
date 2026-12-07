@@ -4,7 +4,7 @@ type FetchMode = { fresh: boolean };
 
 const store = new AsyncLocalStorage<FetchMode>();
 
-/** Kör arbete med cache: no-store på utgående fetch (t.ex. 10 min före stopp). */
+/** Kör arbete med explicit fresh-flagga (ALS) – upstream är ändå alltid no-store. */
 export function runWithFreshFetch<T>(fn: () => Promise<T>): Promise<T> {
   return store.run({ fresh: true }, fn);
 }

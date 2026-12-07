@@ -60,7 +60,7 @@ import {
   type PoolxHockey9Round,
   type PoolxPoolShare,
 } from "./poolx";
-import { OPEN_TIP_LEAD_MS, preCloseMinutes } from "./refresh";
+import { OPEN_TIP_LEAD_MS } from "./refresh";
 import {
   profileOddsBands,
   resolveFootballProfile,
@@ -2589,7 +2589,7 @@ export async function buildOddsetDayTip(opts?: {
     }>,
   ]);
 
-  // Öppna spel nu: avspark minst ~2 min framåt så sista kollen (10 min före)
+  // Öppna spel nu: avspark minst ~2 min framåt
   // fortfarande kan ställa om tipsen efter färska odds.
   const minStart = now.getTime() + OPEN_TIP_LEAD_MS;
   const collectOpen = (
@@ -3113,7 +3113,7 @@ export async function buildOddsetDayTip(opts?: {
       "Utjämnarpress: vid 0–1 ska laget bakom känna att det är fel och jaga 1–1.",
       "Efter varje avgjort tips lär sig analysen varför det gick rätt/fel och justerar nästa urval automatiskt.",
       `Sannolikhetsgolv Ö1,5: ≥${Math.round(minProb * 100)}% (höjs efter övertygade missar).`,
-      `Sista kollen ${preCloseMinutes()} min före avspark: tips ställs om efter färska odds. Uppdateras även när resultat kommer in.`,
+      "Tips uppdateras när du öppnar appen. Avgjorda tips syns under Resultat.",
     ],
     disclaimer:
       "Oddset-tips är analys, ingen garanti. Odds från Svenska Spel/Kambi kan ändras. 18+ spela ansvarsfullt.",

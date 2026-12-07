@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { runWithFreshFetch } from "../../../lib/fetch-mode";
 import {
   buildOddsetDayTip,
   type OddsetCandidate,
   type OddsetLesson,
 } from "../../../lib/oddset";
-import { PRE_CLOSE_REFRESH_MS } from "../../../lib/refresh";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -14,34 +12,18 @@ export const maxDuration = 60;
 type ClientTip = OddsetCandidate & { tippedAt?: string };
 
 async function runOddset(opts: {
-  fresh: boolean;
   clientTips?: ClientTip[];
   clientLessons?: OddsetLesson[];
 }) {
-  const tip = opts.fresh
-    ? await runWithFreshFetch(() =>
-        buildOddsetDayTip({
-          clientTips: opts.clientTips,
-          clientLessons: opts.clientLessons,
-        })
-      )
-    : await buildOddsetDayTip({
-        clientTips: opts.clientTips,
-        clientLessons: opts.clientLessons,
-      });
-  return {
-    ...tip,
-    preCloseRefreshMinutes: PRE_CLOSE_REFRESH_MS / 60000,
-    fresh: opts.fresh,
-  };
+  return buildOddsetDayTip({
+    clientTips: opts.clientTips,
+    clientLessons: opts.clientLessons,
+  });
 }
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const fresh =
-      req.nextUrl.searchParams.get("fresh") === "1" ||
-      req.nextUrl.searchParams.get("fresh") === "true";
-    const payload = await runOddset({ fresh });
+    const payload = await runOddset({});
     return NextResponse.json(payload);
   } catch (error) {
     const message =
@@ -52,9 +34,6 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const fresh =
-      req.nextUrl.searchParams.get("fresh") === "1" ||
-      req.nextUrl.searchParams.get("fresh") === "true";
     let clientTips: ClientTip[] | undefined;
     let clientLessons: OddsetLesson[] | undefined;
     try {
@@ -68,7 +47,7 @@ export async function POST(req: NextRequest) {
       clientTips = undefined;
       clientLessons = undefined;
     }
-    const payload = await runOddset({ fresh, clientTips, clientLessons });
+    const payload = await runOddset({ clientTips, clientLessons });
     return NextResponse.json(payload);
   } catch (error) {
     const message =

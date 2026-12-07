@@ -16,11 +16,6 @@ import type {
   OddsetMatchAssessment,
   OddsetTrackedTip,
 } from "../lib/oddset";
-import {
-  formatPreCloseLabel,
-  isInPreCloseWindow,
-  nextPreCloseRefreshAt,
-} from "../lib/refresh";
 import type {
   HistoryPick,
   HistoryProduct,
@@ -502,7 +497,7 @@ function mergeHistoryPickLists(...groups: HistoryPick[][]): HistoryPick[] {
       }
       const prevSettled = prev.status === "won" || prev.status === "lost";
       const pSettled = p.status === "won" || p.status === "lost";
-      // Avgjorda tips låses; annars ta senaste tipp (sista kollen 10 min före)
+      // Avgjorda tips låses; annars ta senaste tipp
       let base: HistoryPick;
       let other: HistoryPick;
       if (prevSettled && !pSettled) {
@@ -7098,15 +7093,12 @@ export default function App() {
   const [selectedSystem, setSelectedSystem] = useState(() =>
     defaultSystemIndex("topptipset")
   );
-  const [preCloseNote, setPreCloseNote] = useState<string | null>(null);
-  const [lastFreshAt, setLastFreshAt] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<TipHistoryResponse | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [showUsers, setShowUsers] = useState(false);
   const selectedDrawRef = useRef<number | null>(null);
-  const preCloseStartedRef = useRef(false);
   /** Ökar vid produktbyte / ny hämtning – ogiltigförklarar in-flight svar. */
   const loadGenRef = useRef(0);
   selectedDrawRef.current = selectedDraw;
@@ -7117,8 +7109,6 @@ export default function App() {
     setProduct(next);
     setLoading(true);
     setError(null);
-    setPreCloseNote(null);
-    preCloseStartedRef.current = false;
     // Rensa fel produkt så tippet inte “försvinner” / visar fel omgång
     if (next === "oddset" || next === "hockey9") {
       setOddset(null);
@@ -7206,8 +7196,7 @@ export default function App() {
   }
 
   const loadProduct = useCallback(
-    async (opts: { fresh?: boolean; silent?: boolean; resetSelection?: boolean }) => {
-      const fresh = opts.fresh === true;
+    async (opts: { silent?: boolean; resetSelection?: boolean }) => {
       const silent = opts.silent === true;
       const forProduct = product;
       const gen = ++loadGenRef.current;
@@ -7227,10 +7216,9 @@ export default function App() {
           if (!isCurrent()) return;
         } else if (forProduct === "v75" || forProduct === "v64") {
           const label = forProduct === "v64" ? "V64" : "V75";
-          const res = await fetch(
-            `/api/${forProduct}${fresh ? "?fresh=1" : ""}`,
-            { cache: "no-store" }
-          );
+          const res = await fetch(`/api/${forProduct}`, {
+            cache: "no-store",
+          });
           if (!isCurrent()) return;
           const json = (await res.json()) as V75DayTip & {
             error?: string;
@@ -7248,12 +7236,10 @@ export default function App() {
               ...atgPicks,
             ]);
           }
-          if (fresh || json.fresh) setLastFreshAt(json.generatedAt);
         } else if (forProduct === "tvilling") {
-          const res = await fetch(
-            `/api/tvilling${fresh ? "?fresh=1" : ""}`,
-            { cache: "no-store" }
-          );
+          const res = await fetch("/api/tvilling", {
+            cache: "no-store",
+          });
           if (!isCurrent()) return;
           const json = (await res.json()) as TvillingDayTip & {
             error?: string;
@@ -7270,25 +7256,21 @@ export default function App() {
               ...twinPicks,
             ]);
           }
-          if (fresh || json.fresh) setLastFreshAt(json.generatedAt);
         } else if (forProduct === "oddset" || forProduct === "hockey9") {
           const localTips = loadOddsetLocalTips();
           const localLessons = loadOddsetLocalLessons();
-          const res = await fetch(
-            `/api/oddset${fresh ? "?fresh=1" : ""}`,
-            {
-              method: "POST",
-              cache: "no-store",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                clientTips: localTips.map((t) => ({
-                  ...t,
-                  tippedAt: t.tippedAt,
-                })),
-                clientLessons: localLessons,
-              }),
-            }
-          );
+          const res = await fetch("/api/oddset", {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              clientTips: localTips.map((t) => ({
+                ...t,
+                tippedAt: t.tippedAt,
+              })),
+              clientLessons: localLessons,
+            }),
+          });
           if (!isCurrent()) return;
           const json = (await res.json()) as OddsetDayTip & {
             error?: string;
@@ -7325,12 +7307,10 @@ export default function App() {
           ]);
           if (!isCurrent()) return;
           setOddset({ ...json, tracked: merged });
-          if (fresh || json.fresh) setLastFreshAt(json.generatedAt);
         } else {
-          const res = await fetch(
-            `/api/draws?product=${forProduct}${fresh ? "&fresh=1" : ""}`,
-            { cache: "no-store" }
-          );
+          const res = await fetch(`/api/draws?product=${forProduct}`, {
+            cache: "no-store",
+          });
           if (!isCurrent()) return;
           const json = (await res.json()) as ApiResponse;
           if (!isCurrent()) return;
@@ -7355,7 +7335,6 @@ export default function App() {
             ...loadLocalHistoryPicks(),
             ...drawPicks,
           ]);
-          if (fresh || json.fresh) setLastFreshAt(json.generatedAt);
         }
       } catch (e) {
         if (!isCurrent()) return;
@@ -7378,29 +7357,6 @@ export default function App() {
       loadGenRef.current += 1;
     };
   }, [loadProduct]);
-
-  // Oddset/Hockey 9: polla avgöranden medan tips väntar på slutsignal
-  useEffect(() => {
-    if ((product !== "oddset" && product !== "hockey9") || !oddset) return;
-    const sportFilter =
-      product === "hockey9"
-        ? (t: OddsetTrackedTip) =>
-            t.sport === "hockey" ||
-            (t.market === "1x2" && /hockey/i.test(t.league || ""))
-        : (t: OddsetTrackedTip) => t.sport !== "hockey";
-    const needsSettle = (oddset.tracked || []).filter(sportFilter).some((t) => {
-      if (t.outcome === "won" || t.outcome === "lost") return false;
-      const kick = Date.parse(t.kickoff);
-      return Number.isFinite(kick) && Date.now() >= kick + 5 * 60 * 1000;
-    });
-    if (!needsSettle) return;
-
-    // Poll utan fresh=1 (mindre lag); full refresh sker före stopp / manuellt
-    const id = setInterval(() => {
-      void loadProduct({ fresh: false, silent: true, resetSelection: false });
-    }, 3 * 60 * 1000);
-    return () => clearInterval(id);
-  }, [product, oddset, loadProduct]);
 
   /** Tipprader från tippvyn – Powerplay #4826, Oddset, V75/V64 m.m. */
   const historySeedPicks = useMemo(() => {
@@ -7676,35 +7632,6 @@ export default function App() {
     );
   }, [data, selectedDraw, product]);
 
-  const closeTimes = useMemo(() => {
-    if ((product === "v75" || product === "v64") && v75) {
-      const want = product === "v64" ? "V64" : "V75";
-      if (v75.product && v75.product !== want) return [];
-      return (v75.legs || [])
-        .map((l) => l.startTime)
-        .filter((t): t is string => Boolean(t));
-    }
-    if (product === "tvilling" && tvilling) {
-      return (tvilling.races || [])
-        .map((r) => r.startTime)
-        .filter((t): t is string => Boolean(t));
-    }
-    if ((product === "oddset" || product === "hockey9") && oddset) {
-      if (product === "hockey9") {
-        const list = oddset.selectedHockey1x2?.length
-          ? oddset.selectedHockey1x2
-          : oddset.candidatesHockey1x2 || [];
-        return list.map((c) => c.kickoff).filter(Boolean);
-      }
-      const list = oddset.selected?.length
-        ? oddset.selected
-        : oddset.candidates || [];
-      return list.map((c) => c.kickoff).filter(Boolean);
-    }
-    if (!data || data.product !== product) return [];
-    return (data.draws || []).map((d) => d.closeTime).filter(Boolean);
-  }, [product, data, oddset, v75, tvilling]);
-
   const v75Matches =
     !!v75 &&
     (product === "v75" || product === "v64") &&
@@ -7724,107 +7651,6 @@ export default function App() {
         product !== "v64" &&
         product !== "tvilling" &&
         !drawsMatch));
-
-  // Sista kollen 10 min före spelstopp: hämta färska odds/omsättning och ställ om tips
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let poll: ReturnType<typeof setInterval> | null = null;
-    let noteTimer: ReturnType<typeof setInterval> | null = null;
-    let cancelled = false;
-
-    const clear = () => {
-      if (timer) clearTimeout(timer);
-      if (poll) clearInterval(poll);
-      if (noteTimer) clearInterval(noteTimer);
-      timer = null;
-      poll = null;
-      noteTimer = null;
-    };
-
-    if (!closeTimes.length) {
-      setPreCloseNote(null);
-      preCloseStartedRef.current = false;
-      return;
-    }
-
-    const activeClose = () => {
-      const now = Date.now();
-      if (
-        product !== "oddset" &&
-        product !== "hockey9" &&
-        draw?.closeTime
-      ) {
-        return draw.closeTime;
-      }
-      return (
-        closeTimes
-          .map((t) => ({ t, ms: new Date(t).getTime() }))
-          .filter((x) => Number.isFinite(x.ms) && x.ms > now - 60_000)
-          .sort((a, b) => a.ms - b.ms)[0]?.t ?? null
-      );
-    };
-
-    const updateNote = () => {
-      const c = activeClose();
-      setPreCloseNote(c ? formatPreCloseLabel(c) : null);
-    };
-    updateNote();
-    noteTimer = setInterval(updateNote, 30_000);
-
-    /** Färsk analys + tips omställda efter odds/omsättning. */
-    const runFinalCheck = () =>
-      loadProduct({ fresh: true, silent: true, resetSelection: false }).then(
-        () => {
-          if (cancelled) return;
-          setSelectedSystem(0);
-        }
-      );
-
-    const arm = () => {
-      if (timer) clearTimeout(timer);
-      if (poll) clearInterval(poll);
-      timer = null;
-      poll = null;
-
-      const now = Date.now();
-      const inWindow = closeTimes.some((t) => isInPreCloseWindow(t, now));
-      if (inWindow) {
-        if (!preCloseStartedRef.current) {
-          preCloseStartedRef.current = true;
-          void runFinalCheck();
-        }
-        poll = setInterval(() => {
-          if (cancelled) return;
-          const still = closeTimes.some((t) => isInPreCloseWindow(t));
-          if (!still) {
-            preCloseStartedRef.current = false;
-            arm();
-            return;
-          }
-          void runFinalCheck();
-        }, 60_000);
-        return;
-      }
-
-      preCloseStartedRef.current = false;
-      const nextAt = nextPreCloseRefreshAt(closeTimes, now);
-      if (nextAt == null) return;
-      const delay = Math.max(1_000, Math.min(nextAt - now, 2_147_000_000));
-      timer = setTimeout(() => {
-        if (cancelled) return;
-        preCloseStartedRef.current = false;
-        void runFinalCheck().then(() => {
-          if (!cancelled) arm();
-        });
-      }, delay);
-    };
-
-    arm();
-    return () => {
-      cancelled = true;
-      clear();
-    };
-  }, [product, closeTimes, draw?.closeTime, loadProduct]);
 
   useEffect(() => {
     setSelectedSystem(defaultSystemIndex(product));
@@ -7981,10 +7807,9 @@ export default function App() {
             Mikael’s <span>tips</span>
           </h1>
           <p className="brand-tag">
-            Sista kollen 10 min före spelstopp: tips ställs om efter färska
-            odds/omsättning (PP/Topp golv 2 000 kr, övriga 3 000 kr). Tryck på
-            Gamla resultat för rätt/fel – syns 8 h efter start/klart (inga
-            framtida matcher). Powerplay/Topptipset lär av missar. Stryk/Mål:
+            Tips uppdateras när du öppnar appen (PP/Topp golv 2 000 kr, övriga
+            3 000 kr). Tryck på Gamla resultat för rätt/fel – syns 8 h efter
+            start/klart. Powerplay/Topptipset lär av missar. Stryk/Mål:
             lagnyheter ca 15 min före avspark.
           </p>
         </div>
@@ -8019,7 +7844,6 @@ export default function App() {
                     ? `Uppdaterad ${fmtTime(data.generatedAt)} · ${data.draws.length} omgångar`
                     : "Hämtar Svenska Spel…"}
           {refreshing ? " · uppdaterar…" : ""}
-          {lastFreshAt ? ` · färsk före stopp ${fmtTime(lastFreshAt)}` : ""}
         </div>
       </header>
 
@@ -8048,12 +7872,6 @@ export default function App() {
 
       {showUsers && authUser?.isOwner && (
         <UsersAdminPanel onClose={() => setShowUsers(false)} />
-      )}
-
-      {preCloseNote && (
-        <div className="preclose-banner" role="status">
-          {preCloseNote}
-        </div>
       )}
 
       {contentPending && (
