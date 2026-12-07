@@ -6634,6 +6634,47 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
         </ul>
       </section>
 
+      {(tip.expertTips?.length || tip.expertTipAlerts?.length) ? (
+        <section className="panel">
+          <h2>Öppna tippsajter · gurus</h2>
+          <p className="panel-lead">
+            Samma fotbollskällor som Topptipset (Hurbra, Betii, RekatOchKlart,
+            Tipshunter, KickOff, PredictZ, Forebet, SoccerTips ZA, TATASOCCER).
+            Spikar vägs in i Oddset 1X2; när flera källor pekar samma tecken blir
+            det starkare.
+          </p>
+          {(tip.expertTips?.length ?? 0) > 0 ? (
+            <ul className="alert-list expert-tips">
+              {tip.expertTips!.map((t) => (
+                <li key={`${t.eventNumber}-${t.kind}-${t.outcome}-${t.sources.join(",")}`}>
+                  <strong>
+                    {t.kind === "spik"
+                      ? "Spik"
+                      : t.kind === "fade"
+                        ? "Varning"
+                        : t.kind === "open"
+                          ? "Öppet kort"
+                          : "Gardering"}
+                    {t.kind !== "open" ? ` ${t.outcome}` : ""}
+                  </strong>{" "}
+                  · {t.description}
+                  {t.voteCount > 1
+                    ? ` · ${t.voteCount} källor (${t.sources.join(", ")})`
+                    : ` · ${t.sources.join(", ")}`}
+                  {t.kind === "open" ? ` · ${t.note}` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="alert-list expert-tips">
+              {(tip.expertTipAlerts || []).slice(0, 6).map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
       {learning && learning.summary.length > 0 && (
         <section className="panel">
           <h2>Lärdomar till nästa tips</h2>

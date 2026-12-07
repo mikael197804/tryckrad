@@ -2182,7 +2182,8 @@ export async function fetchPoolExpertTips(
     product !== "hockey9" &&
     product !== "topptipset" &&
     product !== "stryktipset" &&
-    product !== "europatipset"
+    product !== "europatipset" &&
+    product !== "oddset"
   ) {
     return { mentions: [], consensus: [], sources: [], summary: [] };
   }
@@ -2224,7 +2225,7 @@ export async function fetchPoolExpertTips(
     jobs.push(scrapeSpeltipssidanHockey(matches));
     jobs.push(scrapeHockeyNewsTips(matches));
   } else {
-    // Fotbollspooler – Sverige + England + världen + Afrika + Kina (TATASOCCER)
+    // Fotbollspooler + Oddset – Sverige + England + världen + Afrika + Kina (TATASOCCER)
     jobs.push(
       scrapeFirstOk(
         topptipsetUrls(d).filter((u) => u.includes("rekatochklart")),

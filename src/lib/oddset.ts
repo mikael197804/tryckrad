@@ -51,7 +51,7 @@ import {
 import {
   applyExpertTipsToMatches,
   fetchPoolExpertTips,
-  fetchTataSoccerTips,
+  type ExpertSpikeConsensus,
 } from "./poolTips";
 import { generateSystems } from "./systems";
 import {
@@ -68,7 +68,7 @@ import {
   shortFavouritePenalty,
 } from "./leagueProfiles";
 import { buildTableContext, loadLeagueTables } from "./context";
-import type { TeamInfo } from "./types";
+import type { ExpertSpikeTip, MatchAnalysis, TeamInfo } from "./types";
 
 export type { OddsetTrackedTip } from "./oddsetHistory";
 export type { OddsetLearningMemory, OddsetLesson } from "./oddsetLearning";
@@ -258,6 +258,13 @@ export type OddsetDayTip = {
    * PP/Topp-liknande bundle: 9 matcher med folkstreck + system 108–720 kr.
    */
   hockey9Bundle?: Hockey9PoolBundle | null;
+  /**
+   * Spikar/varningar från öppna fotbollsgurus
+   * (Hurbra, KickOff, PredictZ, Forebet, TATASOCCER …) mot Oddset-matcher.
+   */
+  expertTips?: ExpertSpikeTip[];
+  /** Korta sammanfattningar från öppna tippsajter. */
+  expertTipAlerts?: string[];
   rules: string[];
   disclaimer: string;
   /** Efteranalys + aspekter till nästa tips (uppdateras automatiskt). */
@@ -2570,29 +2577,111 @@ function selectHockey9FromCoupon(
   return { picks, estimate, matched };
 }
 
-/** Väger in TATASOCCER (översatt till svenska) i Oddset fotboll-1X2. */
-async function applyTataSoccerToFootball1x2(
+/** Minimal MatchAnalysis-stub så samma fotbollsgurus som Topptipset kan matchas. */
+function oddsetCandidatesToExpertMatches(
   candidates: OddsetCandidate[]
-): Promise<void> {
-  if (!candidates.length) return;
-  const { tips } = await fetchTataSoccerTips(
-    candidates.map((c, i) => ({
+): MatchAnalysis[] {
+  return candidates.map((c, i) => {
+    const stub = {
       eventNumber: i + 1,
-      home: c.home,
-      away: c.away,
-    }))
+      description: `${c.home} – ${c.away}`,
+      league: c.league || "",
+      matchStart: c.kickoff,
+      matchId: c.eventId,
+      home: {
+        id: c.eventId,
+        name: c.home,
+        shortName: c.home.split(" ")[0] || c.home,
+        type: "home" as const,
+      },
+      away: {
+        id: c.eventId + 1,
+        name: c.away,
+        shortName: c.away.split(" ")[0] || c.away,
+        type: "away" as const,
+      },
+      odds: {
+        one: c.homeOdds ?? null,
+        x: c.drawOdds ?? null,
+        two: c.awayOdds ?? null,
+      },
+      svenskaFolket: { one: 0, x: 0, two: 0 },
+      favourite: (c.pick1x2 || "1") as Outcome,
+      valueOutcomes: [],
+      uncertainty: 0.5,
+      pick: c.pick1x2 ? [c.pick1x2] : (["1"] as Outcome[]),
+      pickReason: c.reason,
+      score1: c.pick1x2 === "1" ? 0.45 : 0.3,
+      scoreX: c.pick1x2 === "X" ? 0.4 : 0.25,
+      score2: c.pick1x2 === "2" ? 0.45 : 0.3,
+    };
+    return stub as unknown as MatchAnalysis;
+  });
+}
+
+function isTataSourceName(sources: string[]): boolean {
+  return sources.some((s) => /tata/i.test(s));
+}
+
+function tataStarsFromNote(note: string): number | null {
+  const m = note.match(/Förtroende:\s*(\d)\s*\/\s*5/i);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Väger in alla tillagda fotbollsgurus (KickOff, PredictZ, Forebet,
+ * TATASOCCER, Hurbra, Betii …) i Oddset fotboll-1X2.
+ */
+async function applyFootballGurusToOddset1x2(
+  candidates: OddsetCandidate[]
+): Promise<{ tips: ExpertSpikeTip[]; alerts: string[] }> {
+  if (!candidates.length) return { tips: [], alerts: [] };
+  const matches = oddsetCandidatesToExpertMatches(candidates);
+  const expert = await fetchPoolExpertTips("oddset", matches).catch(
+    () => null
   );
-  for (const tip of tips) {
+  if (!expert) return { tips: [], alerts: [] };
+
+  const consensus = expert.consensus || [];
+  const openEvents = new Set(
+    consensus.filter((c) => c.kind === "open").map((c) => c.eventNumber)
+  );
+  const lockable = new Set(
+    consensus
+      .filter((c) => {
+        if (c.kind !== "spik" || openEvents.has(c.eventNumber)) return false;
+        if (c.voteCount >= 2) return true;
+        return isTataSourceName(c.sources);
+      })
+      .sort((a, b) => {
+        const aStars = tataStarsFromNote(a.note) ?? 0;
+        const bStars = tataStarsFromNote(b.note) ?? 0;
+        return b.voteCount - a.voteCount || bStars - aStars;
+      })
+      .slice(0, 5)
+      .map((c) => c.eventNumber)
+  );
+
+  const applyAlerts: string[] = [];
+  for (const tip of consensus) {
     const c = candidates[tip.eventNumber - 1];
     if (!c || c.sport !== "football" || c.market !== "1x2") continue;
-    const starsM = tip.snippet.match(/Förtroende:\s*(\d)\s*\/\s*5/i);
-    const stars = starsM ? Number(starsM[1]) : null;
-    const strong = stars != null && stars >= 4;
+    const tata = isTataSourceName(tip.sources);
+    const stars = tataStarsFromNote(tip.note);
+    const strong = (tata && stars != null && stars >= 4) || tip.voteCount >= 2;
+
+    if (tip.kind === "open") {
+      c.score -= 8;
+      c.pickCover = ["1", "X", "2"];
+      c.reason = `${c.reason}. ${tip.note}`;
+      applyAlerts.push(`${c.home}–${c.away}: ${tip.note}`);
+      continue;
+    }
 
     if (tip.kind === "spik") {
       if (c.pick1x2 === tip.outcome) {
-        c.score += strong ? 12 : 7;
-      } else if (strong && c.score < 74) {
+        c.score += tip.voteCount >= 2 ? 14 : strong ? 11 : tata ? 8 : 6;
+      } else if (strong && lockable.has(tip.eventNumber) && c.score < 78) {
         c.pick1x2 = tip.outcome;
         c.odds =
           tip.outcome === "1"
@@ -2600,24 +2689,53 @@ async function applyTataSoccerToFootball1x2(
             : tip.outcome === "2"
               ? c.awayOdds || c.odds
               : c.drawOdds || c.odds;
-        c.score += 8;
+        c.score += tip.voteCount >= 2 ? 10 : 8;
       } else {
-        c.score -= 2;
+        c.score -= tip.voteCount >= 2 ? 4 : 2;
       }
-      if (strong) {
+      if (strong || lockable.has(tip.eventNumber)) {
         c.pickCover = [tip.outcome];
       }
-    } else if (tip.kind === "cover") {
-      c.score += 4;
+      c.reason = `${c.reason}. ${tip.note}`;
+      applyAlerts.push(
+        `${c.home}–${c.away}: guru-spik ${tip.outcome} (${tip.sources.join("+")})`
+      );
+      continue;
+    }
+
+    if (tip.kind === "cover") {
+      c.score += tata ? 5 : 3;
       c.pickCover =
         tip.outcome === "1"
           ? ["1", "X"]
           : tip.outcome === "2"
             ? ["X", "2"]
             : c.pickCover;
+      c.reason = `${c.reason}. ${tip.note}`;
+      continue;
     }
-    c.reason = `${c.reason}. ${tip.snippet}`;
+
+    if (tip.kind === "fade") {
+      c.score -= 3;
+      c.reason = `${c.reason}. ${tip.note}`;
+    }
   }
+
+  const tips: ExpertSpikeTip[] = consensus.map((t: ExpertSpikeConsensus) => ({
+    eventNumber: t.eventNumber,
+    description: t.description,
+    outcome: t.outcome,
+    sources: t.sources,
+    voteCount: t.voteCount,
+    kind: t.kind,
+    note: t.note,
+    openReason: t.openReason ?? null,
+  }));
+
+  return {
+    tips,
+    alerts: [...(expert.summary || []), ...applyAlerts.slice(0, 8)],
+  };
 }
 
 /**
@@ -3033,8 +3151,17 @@ export async function buildOddsetDayTip(opts?: {
       );
     });
   };
-  // TATASOCCER (Kina) vägs in i Oddset fotboll-1X2 innan urval
-  await applyTataSoccerToFootball1x2(candidates1x2).catch(() => undefined);
+  // Alla tillagda fotbollsgurus (KickOff, PredictZ, Forebet, TATASOCCER …)
+  // vägs in i Oddset fotboll-1X2 innan urval
+  let footballExpertTips: ExpertSpikeTip[] = [];
+  let footballExpertAlerts: string[] = [];
+  try {
+    const guru = await applyFootballGurusToOddset1x2(candidates1x2);
+    footballExpertTips = guru.tips;
+    footballExpertAlerts = guru.alerts;
+  } catch {
+    /* gurus är bonus – tipsen ska fortfarande byggas */
+  }
 
   sortCandidates(candidates);
   sortCandidates(candidates1x2);
@@ -3251,6 +3378,8 @@ export async function buildOddsetDayTip(opts?: {
     hockey9PayoutNote: hockeyPickEstimate.note,
     hockey9Coupon: usedOfficialCoupon ? hockey9Coupon : null,
     hockey9Bundle: usedOfficialCoupon ? hockey9Bundle : null,
+    expertTips: footballExpertTips,
+    expertTipAlerts: footballExpertAlerts,
     learning: {
       updatedAt: learningAfter.updatedAt,
       summary: learningAfter.lastSummary,
@@ -3264,7 +3393,7 @@ export async function buildOddsetDayTip(opts?: {
       "Bara matcher som inte startat ännu (för nya tips).",
       `Pågående tips syns ${ODDSET_TIP_RETENTION_HOURS} h; avgjorda sparas 14 dagar i Resultat med vinst/förlust-statistik.`,
       "Efter slutsignal: Över 1,5 = ≥2 mål; 1X2 = tippad utgång; rött kort = ≥1 rött; antal kort = gula (+röda) över linjen; hörnor = totalt över linjen.",
-      "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1 + TATASOCCER (Kina, översatt).",
+      "Fotboll-1X2: utjämnarpress, säker vinnare 2 @ ca 2,00, mittfält-underdog (4,xx), favorit med jakt på 1–1 + öppna gurus (KickOff, PredictZ, Forebet, TATASOCCER, Hurbra, Betii …).",
       "Rött kort: tippar Ja när marknad + derby/hets ger värde (ca 2,40–7,50).",
       "Antal gula kort: Oddset Antal kort Över (gula dominerar) kring linje 3,5–5,5.",
       "Antal hörnor: Oddset Antal hörnor Över kring linje 8,5–12,5.",
