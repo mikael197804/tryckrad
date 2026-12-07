@@ -1589,9 +1589,15 @@ a.product-btn:hover {
 
 .oddset-cards-top .oddset-cards-columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1rem 1.25rem;
   margin-top: 0.65rem;
+}
+
+@media (max-width: 900px) {
+  .oddset-cards-top .oddset-cards-columns {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 @media (max-width: 720px) {

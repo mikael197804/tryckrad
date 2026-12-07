@@ -17,6 +17,12 @@ export type MatchCardsResult = {
   sourceName: string;
 };
 
+export type MatchCornersResult = {
+  corners: number;
+  status: "live" | "final";
+  sourceName: string;
+};
+
 type EspnCompetitor = {
   homeAway?: string;
   score?: string | number;
@@ -325,9 +331,9 @@ type EspnStat = {
   value?: string | number;
 };
 
-async function fetchEspnCardSummary(
+async function fetchEspnMatchStats(
   eventId: string
-): Promise<{ yellow: number; red: number } | null> {
+): Promise<{ yellow: number; red: number; corners: number } | null> {
   try {
     const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${eventId}`;
     const res = await fetch(url, {
@@ -352,6 +358,7 @@ async function fetchEspnCardSummary(
     if (teams.length < 2) return null;
     let yellow = 0;
     let red = 0;
+    let corners = 0;
     for (const t of teams) {
       for (const st of t.statistics || []) {
         const key = String(
@@ -363,20 +370,26 @@ async function fetchEspnCardSummary(
         if (key === "yellowcards" || key.includes("yellow")) yellow += n;
         if (key === "redcards" || (key.includes("red") && key.includes("card")))
           red += n;
+        if (
+          key === "cornerkicks" ||
+          key === "corners" ||
+          (key.includes("corner") && !key.includes("won"))
+        ) {
+          corners += n;
+        }
       }
     }
-    return { yellow, red };
+    return { yellow, red, corners };
   } catch {
     return null;
   }
 }
 
-/** Gula/röda kort via ESPN summary (för Oddset kort-tips). */
-export async function lookupMatchCards(input: {
+async function findEspnMatchEvent(input: {
   home: string;
   away: string;
   kickoff: string;
-}): Promise<MatchCardsResult | null> {
+}): Promise<{ ev: EspnEvent; status: "live" | "final" } | null> {
   const stockholm = ymdInZone(input.kickoff, STOCKHOLM);
   const utc = ymdInZone(input.kickoff, "UTC");
   const dates = Array.from(
@@ -414,15 +427,45 @@ export async function lookupMatchCards(input: {
   if (!best?.ev?.id) return null;
   const st = classifyStatus(best.ev);
   if (st === "pre" || st === "unknown") return null;
+  return { ev: best.ev, status: st === "final" ? "final" : "live" };
+}
 
-  const cards = await fetchEspnCardSummary(String(best.ev.id));
-  if (!cards) return null;
+/** Gula/röda kort via ESPN summary (för Oddset kort-tips). */
+export async function lookupMatchCards(input: {
+  home: string;
+  away: string;
+  kickoff: string;
+}): Promise<MatchCardsResult | null> {
+  const found = await findEspnMatchEvent(input);
+  if (!found?.ev?.id) return null;
+
+  const stats = await fetchEspnMatchStats(String(found.ev.id));
+  if (!stats) return null;
 
   return {
-    yellowCards: cards.yellow,
-    redCards: cards.red,
-    totalCardPoints: cards.yellow + cards.red * 2,
-    status: st === "final" ? "final" : "live",
-    sourceName: best.ev.name || `${input.home} – ${input.away}`,
+    yellowCards: stats.yellow,
+    redCards: stats.red,
+    totalCardPoints: stats.yellow + stats.red * 2,
+    status: found.status,
+    sourceName: found.ev.name || `${input.home} – ${input.away}`,
+  };
+}
+
+/** Antal hörnor via ESPN summary (för Oddset hörntips). */
+export async function lookupMatchCorners(input: {
+  home: string;
+  away: string;
+  kickoff: string;
+}): Promise<MatchCornersResult | null> {
+  const found = await findEspnMatchEvent(input);
+  if (!found?.ev?.id) return null;
+
+  const stats = await fetchEspnMatchStats(String(found.ev.id));
+  if (!stats) return null;
+
+  return {
+    corners: stats.corners,
+    status: found.status,
+    sourceName: found.ev.name || `${input.home} – ${input.away}`,
   };
 }

@@ -685,6 +685,7 @@ function oddsetToHistoryPicks(
     const is1x2 = t.market === "1x2";
     const isRedCard = t.market === "red_card";
     const isYellowCards = t.market === "yellow_cards";
+    const isCorners = t.market === "corners";
     const isHockey1x2 = is1x2 && t.sport === "hockey";
     const pick1 = t.pick1x2 || "1";
     const kickIso = t.kickoff || tippedAt;
@@ -703,7 +704,9 @@ function oddsetToHistoryPicks(
           ? "red_card"
           : isYellowCards
             ? "yellow_cards"
-            : "over";
+            : isCorners
+              ? "corners"
+              : "over";
     const marketLabel = isHockey1x2
       ? `Hockey 9 · ${dayLabel}`
       : is1x2
@@ -712,7 +715,9 @@ function oddsetToHistoryPicks(
           ? `Oddset · Rött kort · ${dayLabel}`
           : isYellowCards
             ? `Oddset · Antal gula kort · ${dayLabel}`
-            : `Oddset · Över 1,5 · ${dayLabel}`;
+            : isCorners
+              ? `Oddset · Antal hörnor · ${dayLabel}`
+              : `Oddset · Över 1,5 · ${dayLabel}`;
     const market =
       is1x2
         ? ("1x2" as const)
@@ -720,13 +725,15 @@ function oddsetToHistoryPicks(
           ? ("red_card" as const)
           : isYellowCards
             ? ("yellow_cards" as const)
-            : ("over_1_5" as const);
+            : isCorners
+              ? ("corners" as const)
+              : ("over_1_5" as const);
     const pick = is1x2
       ? [pick1]
       : isRedCard
         ? ["red_card"]
-        : isYellowCards
-          ? [`over_${String(t.line ?? "4.5").replace(".", "_")}`]
+        : isYellowCards || isCorners
+          ? [`over_${String(t.line ?? (isCorners ? "9.5" : "4.5")).replace(".", "_")}`]
           : ["over_1_5"];
     return [{
       id: is1x2
@@ -735,7 +742,9 @@ function oddsetToHistoryPicks(
           ? `oddset:${t.eventId}:red_card`
           : isYellowCards
             ? `oddset:${t.eventId}:yellow_cards:${t.line ?? "?"}`
-            : `oddset:${t.eventId}:over`,
+            : isCorners
+              ? `oddset:${t.eventId}:corners:${t.line ?? "?"}`
+              : `oddset:${t.eventId}:over`,
       product: (isHockey1x2 ? "hockey_1x2" : "oddset") as HistoryProduct,
       // Gruppera per speldatum (Stockholm) + marknad
       gameKey: isHockey1x2
@@ -760,7 +769,9 @@ function oddsetToHistoryPicks(
             ? `${t.redCards} rött`
             : isYellowCards && t.yellowCards != null
               ? `${t.yellowCards} gula`
-              : null,
+              : isCorners && t.corners != null
+                ? `${t.corners} hörnor`
+                : null,
       resultNote: t.resultNote,
       settledAt:
         status === "won" || status === "lost"
@@ -1468,6 +1479,7 @@ function oddsetTrackKey(t: OddsetTrackedTip | OddsetCandidate): string {
   if (t.market === "1x2") return `${t.eventId}:1x2:${t.pick1x2 || "?"}`;
   if (t.market === "yellow_cards")
     return `${t.eventId}:yellow_cards:${t.line ?? "?"}`;
+  if (t.market === "corners") return `${t.eventId}:corners:${t.line ?? "?"}`;
   if (t.market === "red_card") return `${t.eventId}:red_card`;
   return `${t.eventId}:${t.market || "over_1_5"}`;
 }
@@ -4790,7 +4802,8 @@ function OddsetPickCard({
   const is1x2 = c.market === "1x2";
   const isRedCard = c.market === "red_card";
   const isYellowCards = c.market === "yellow_cards";
-  const isCards = isRedCard || isYellowCards;
+  const isCorners = c.market === "corners";
+  const isCards = isRedCard || isYellowCards || isCorners;
   const isHockey = c.sport === "hockey";
   const cover = c.pickCover?.length
     ? c.pickCover
@@ -4805,7 +4818,9 @@ function OddsetPickCard({
       ? "Rött kort · Ja"
       : isYellowCards
         ? `Antal kort · Över ${String(c.line ?? "?").replace(".", ",")}`
-        : "Över 1,5 mål";
+        : isCorners
+          ? `Antal hörnor · Över ${String(c.line ?? "?").replace(".", ",")}`
+          : "Över 1,5 mål";
   const oddsObj = {
     one: c.homeOdds ?? null,
     x: c.drawOdds ?? null,
@@ -4855,7 +4870,7 @@ function OddsetPickCard({
             )
           ) : isRedCard ? (
             <span className="pick-cell on">Ja</span>
-          ) : isYellowCards ? (
+          ) : isYellowCards || isCorners ? (
             <span className="pick-cell on">
               Ö{String(c.line ?? "").replace(".", ",")}
             </span>
@@ -5202,6 +5217,19 @@ function HistoryGameCard({
                     Kort Ö
                   </span>
                 )}
+                {p.market === "corners" && (
+                  <span
+                    className={`history-mark on ${
+                      displayStatus === "won"
+                        ? "hit"
+                        : displayStatus === "lost"
+                          ? "miss"
+                          : ""
+                    }`}
+                  >
+                    Hörnor Ö
+                  </span>
+                )}
                 {p.market === "mal" && (
                   <span
                     className={`history-mark on ${
@@ -5241,6 +5269,8 @@ function HistoryGameCard({
                     ? "Rött kort Ja"
                     : p.market === "yellow_cards"
                       ? "Antal gula kort Över"
+                      : p.market === "corners"
+                        ? "Antal hörnor Över"
                       : p.market === "mal"
                     ? "Målmatch"
                     : p.market === "atg_win"
@@ -5973,6 +6003,10 @@ function oddsetFootballTipCandidates(tip: OddsetDayTip): {
       sortOddsetByKickoff(tip.selectedYellowCards || []),
       trackedByKey
     ),
+    ...filterOpenOddsetTips(
+      sortOddsetByKickoff(tip.selectedCorners || []),
+      trackedByKey
+    ),
   ];
   return { tips, trackedByKey };
 }
@@ -6049,7 +6083,9 @@ function OddsetMatchSearch({
               ? "1x2"
               : t.market === "red_card"
                 ? "rött kort"
-                : "gula kort"
+                : t.market === "corners"
+                  ? "hörnor antal hörnor"
+                  : "gula kort"
         )
         .join(" ");
       const hay =
@@ -6097,7 +6133,7 @@ function OddsetMatchSearch({
             id="oddset-match-q"
             type="search"
             className="oddset-search-input"
-            placeholder={`Sök bland ${tipMatches.length} tippmatcher – lag, liga, rött, gula…`}
+            placeholder={`Sök bland ${tipMatches.length} tippmatcher – lag, liga, rött, gula, hörnor…`}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -6119,7 +6155,9 @@ function OddsetMatchSearch({
                         ? `1X2 ${t.pick1x2 || ""}`
                         : t.market === "red_card"
                           ? "Rött"
-                          : `Gula Ö${String(t.line ?? "?").replace(".", ",")}`
+                          : t.market === "corners"
+                            ? `Hörnor Ö${String(t.line ?? "?").replace(".", ",")}`
+                            : `Gula Ö${String(t.line ?? "?").replace(".", ",")}`
                   )
                   .join(" · ");
                 return (
@@ -6290,7 +6328,15 @@ function OddsetMatchSearch({
                   </div>
                 </div>
                 <div className="oddset-assessment-block">
-                  <h3>Hörnor</h3>
+                  <h3>Antal hörnor</h3>
+                  <p className="reason">
+                    {a.corners.overLine != null
+                      ? `Linje ${String(a.corners.overLine).replace(".", ",")} hörnor`
+                      : "Ingen linje just nu"}
+                    {a.corners.overProbPct != null
+                      ? ` · ~${a.corners.overProbPct}% chans över`
+                      : ""}
+                  </p>
                   <p className="reason">{a.corners.note}</p>
                   <div className="match-card-meta">
                     <span className="odds">
@@ -6326,6 +6372,7 @@ function OddsetMatchSearch({
 function OddsetView({ tip }: { tip: OddsetDayTip }) {
   const picksPerDay = tip.picksPerDay ?? 5;
   const picksCards = tip.picksCards ?? 5;
+  const picksCornersCount = tip.picksCorners ?? picksCards;
   const tracked = (tip.tracked || []).filter((t) => t.sport !== "hockey");
   const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
   const picks = filterOpenOddsetTips(
@@ -6342,6 +6389,10 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
   );
   const picksYellow = filterOpenOddsetTips(
     sortOddsetByKickoff(tip.selectedYellowCards || []),
+    trackedByKey
+  );
+  const picksCorners = filterOpenOddsetTips(
+    sortOddsetByKickoff(tip.selectedCorners || []),
     trackedByKey
   );
   const settledCount = tracked.filter(
@@ -6384,11 +6435,19 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
     ),
     trackedByKey
   );
+  const extraCorners = filterOpenOddsetTips(
+    sortOddsetByKickoff(
+      (tip.candidatesCorners || []).filter(
+        (c) => !picksCorners.some((p) => p.eventId === c.eventId)
+      )
+    ),
+    trackedByKey
+  );
 
   return (
     <div className="rise">
       <section className="panel panel-systems oddset-cards-top">
-        <h2>Korttips · rött &amp; gula</h2>
+        <h2>Kort &amp; hörnor · snabblista</h2>
         <p className="panel-lead">
           Snabb lista att spela på Oddset – detaljer längre ner.
         </p>
@@ -6484,6 +6543,52 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
               </ol>
             )}
           </div>
+          <div className="oddset-cards-col">
+            <h3>Antal hörnor · Över ({picksCorners.length})</h3>
+            {picksCorners.length === 0 ? (
+              <p className="panel-lead">Inga tips just nu.</p>
+            ) : (
+              <ol className="oddset-cards-list">
+                {picksCorners.map((c) => {
+                  const tr = trackedByKey.get(oddsetTrackKey(c));
+                  const outcome = effectiveOddsetOutcome(tr, c.kickoff);
+                  return (
+                    <li
+                      key={oddsetTrackKey(c)}
+                      className={
+                        outcome === "won" ||
+                        outcome === "lost" ||
+                        outcome === "live"
+                          ? `oddset-cards-row ${outcome}`
+                          : undefined
+                      }
+                    >
+                      <span className="oddset-cards-match">
+                        {c.home} – {c.away}
+                      </span>
+                      <span className="oddset-cards-meta">
+                        Ö{String(c.line ?? "?").replace(".", ",")} @{" "}
+                        {fmtOdds(c.odds)}
+                        {outcome === "won" || outcome === "lost" ? (
+                          <span
+                            className={`oddset-result-badge ${
+                              outcome === "won" ? "won" : "lost"
+                            }`}
+                          >
+                            {outcome === "won" ? "Rätt" : "Fel"}
+                          </span>
+                        ) : outcome === "live" ? (
+                          <span className="oddset-result-badge live">
+                            Live
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
         </div>
       </section>
 
@@ -6492,7 +6597,8 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
         <p className="panel-lead">
           {picksPerDay} Över 1,5 + {picksPerDay} fotboll-<strong>1X2</strong> +{" "}
           {picksCards} <strong>rött kort</strong> + {picksCards}{" "}
-          <strong>antal gula kort</strong>. Ishockey under{" "}
+          <strong>antal gula kort</strong> + {picksCornersCount}{" "}
+          <strong>antal hörnor</strong>. Ishockey under{" "}
           <strong>Hockey 9</strong>. Pågående ~{TIP_HISTORY_PENDING_HOURS} h ·
           avgjorda {TIP_HISTORY_SETTLED_DAYS} dagar i Resultat. Analyserat{" "}
           {tip.analyzedCount} · Ö1,5 {tip.eligibleCount}
@@ -6504,6 +6610,9 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
             : ""}
           {tip.eligibleYellowCardsCount != null
             ? ` · kort ${tip.eligibleYellowCardsCount}`
+            : ""}
+          {tip.eligibleCornersCount != null
+            ? ` · hörnor ${tip.eligibleCornersCount}`
             : ""}{" "}
           klarade filtret
           {tracked.length > 0
@@ -6668,6 +6777,32 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
         )}
       </section>
 
+      <section className="panel panel-systems">
+        <h2>
+          Spela dessa · Antal hörnor ({picksCorners.length}/{picksCornersCount})
+        </h2>
+        <p className="panel-lead">
+          Tippar Oddset <strong>Antal hörnor Över</strong>, oftast linje
+          8,5–12,5.
+        </p>
+        {picksCorners.length === 0 ? (
+          <p className="panel-lead">
+            Ingen match klarade filtret för antal hörnor just nu.
+          </p>
+        ) : (
+          <div className="match-cards">
+            {picksCorners.map((c, i) => (
+              <OddsetPickCard
+                key={oddsetTrackKey(c)}
+                c={c}
+                index={i + 1}
+                tracked={trackedByKey.get(oddsetTrackKey(c))}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
       {settledCount > 0 && (
         <section className="panel">
           <p className="panel-lead" style={{ margin: 0 }}>
@@ -6682,7 +6817,8 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
       {(extra1x2.length > 0 ||
         extraOver.length > 0 ||
         extraRed.length > 0 ||
-        extraYellow.length > 0) && (
+        extraYellow.length > 0 ||
+        extraCorners.length > 0) && (
         <section className="panel">
           <h2>Fler godkända</h2>
           <p className="panel-lead">
@@ -6742,6 +6878,21 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
                     key={`y-${oddsetTrackKey(c)}`}
                     c={c}
                     index={picksYellow.length + i + 1}
+                    tracked={trackedByKey.get(oddsetTrackKey(c))}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {extraCorners.length > 0 && (
+            <>
+              <h3>Antal hörnor</h3>
+              <div className="match-cards">
+                {extraCorners.map((c, i) => (
+                  <OddsetPickCard
+                    key={`c-${oddsetTrackKey(c)}`}
+                    c={c}
+                    index={picksCorners.length + i + 1}
                     tracked={trackedByKey.get(oddsetTrackKey(c))}
                   />
                 ))}
@@ -7600,7 +7751,9 @@ export default function App() {
                 ? `oddset:${t.eventId}:red_card`
                 : t.market === "yellow_cards"
                   ? `oddset:${t.eventId}:yellow_cards:${t.line ?? "?"}`
-                  : `oddset:${t.eventId}:over`;
+                  : t.market === "corners"
+                    ? `oddset:${t.eventId}:corners:${t.line ?? "?"}`
+                    : `oddset:${t.eventId}:over`;
           const h = byEvent.get(id);
           if (!h) return t;
           if (h.status !== "won" && h.status !== "lost" && h.status !== "live") {

@@ -1,6 +1,10 @@
 import type { OddsetCandidate } from "./oddset";
 import { learnFromSettledTips } from "./oddsetLearning";
-import { lookupMatchCards, lookupMatchScore } from "./oddsetSettle";
+import {
+  lookupMatchCards,
+  lookupMatchCorners,
+  lookupMatchScore,
+} from "./oddsetSettle";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
 
@@ -14,6 +18,7 @@ export type OddsetTrackedTip = OddsetCandidate & {
   totalGoals: number | null;
   yellowCards?: number | null;
   redCards?: number | null;
+  corners?: number | null;
   settledAt: string | null;
   resultNote: string | null;
 };
@@ -31,6 +36,9 @@ export function oddsetTipKey(
   }
   if (t.market === "yellow_cards") {
     return `${t.eventId}:yellow_cards:${t.line ?? "?"}`;
+  }
+  if (t.market === "corners") {
+    return `${t.eventId}:corners:${t.line ?? "?"}`;
   }
   if (t.market === "red_card") {
     return `${t.eventId}:red_card`;
@@ -319,6 +327,36 @@ function applyCards(
   };
 }
 
+function applyCorners(
+  tip: OddsetTrackedTip,
+  corners: NonNullable<Awaited<ReturnType<typeof lookupMatchCorners>>>
+): OddsetTrackedTip {
+  const line = tip.line ?? 9.5;
+  const total = corners.corners;
+  const hit = total > line;
+  if (corners.status === "live" && !hit) {
+    return {
+      ...tip,
+      outcome: "live",
+      corners: total,
+      settledAt: null,
+      resultNote: `Live · ${total} hörnor · Över ${String(line).replace(".", ",")}`,
+    };
+  }
+  return {
+    ...tip,
+    outcome: hit ? "won" : "lost",
+    corners: total,
+    settledAt:
+      corners.status === "final" || hit
+        ? new Date().toISOString()
+        : tip.settledAt,
+    resultNote: hit
+      ? `Rätt · ${total} hörnor (> ${String(line).replace(".", ",")})`
+      : `Fel · ${total} hörnor (≤ ${String(line).replace(".", ",")})`,
+  };
+}
+
 /** Uppdatera resultat för alla tips inom 8 h. */
 export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
   await ensureLoaded();
@@ -354,6 +392,25 @@ export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
           continue;
         }
         updated.push(applyCards(tip, cards));
+        continue;
+      }
+
+      if (tip.market === "corners") {
+        const cornerStats = await lookupMatchCorners({
+          home: tip.home,
+          away: tip.away,
+          kickoff: tip.kickoff,
+        });
+        if (!cornerStats) {
+          updated.push({
+            ...tip,
+            outcome: "live",
+            settledAt: null,
+            resultNote: tip.resultNote || "Pågår · väntar på hörnor…",
+          });
+          continue;
+        }
+        updated.push(applyCorners(tip, cornerStats));
         continue;
       }
 
