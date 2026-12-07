@@ -6002,7 +6002,7 @@ function OddsetMatchSearch({
     return tipMatches.filter((m) => {
       const markets = m.tips
         .map((t) =>
-          t.market === "over15"
+          t.market === "over_1_5" || t.market === "over_2_5"
             ? "över 1,5 mål"
             : t.market === "1x2"
               ? "1x2"
@@ -6072,7 +6072,7 @@ function OddsetMatchSearch({
                 const active = selected?.eventId === m.eventId;
                 const tipLabels = m.tips
                   .map((t) =>
-                    t.market === "over15"
+                    t.market === "over_1_5" || t.market === "over_2_5"
                       ? "Ö1,5"
                       : t.market === "1x2"
                         ? `1X2 ${t.pick1x2 || ""}`

@@ -144,7 +144,7 @@ export type OddsetMatchAssessment = {
     note: string;
   };
   /** Vilka tipplistor matchen ingår i (om någon). */
-  tipMarkets: Array<"over15" | "1x2" | "red_card" | "yellow_cards">;
+  tipMarkets: Array<"over_1_5" | "1x2" | "red_card" | "yellow_cards">;
   highlights: string[];
 };
 
@@ -2148,7 +2148,7 @@ function buildMatchAssessment(
     highlights.push(
       `I tipplista: ${tipMarkets
         .map((m) =>
-          m === "over15"
+          m === "over_1_5"
             ? "Ö1,5"
             : m === "1x2"
               ? "1X2"
@@ -2845,7 +2845,7 @@ export async function buildOddsetDayTip(opts?: {
       tipMarketsByEvent.set(c.eventId, cur);
     }
   };
-  markTip(candidates, "over15");
+  markTip(candidates, "over_1_5");
   markTip(candidates1x2, "1x2");
   markTip(candidatesRedCard, "red_card");
   markTip(candidatesYellowCards, "yellow_cards");
