@@ -5986,29 +5986,32 @@ function oddsetFootballTipCandidates(tip: OddsetDayTip): {
 } {
   const tracked = (tip.tracked || []).filter((t) => t.sport !== "hockey");
   const trackedByKey = new Map(tracked.map((x) => [oddsetTrackKey(x), x]));
-  const tips = [
-    ...filterOpenOddsetTips(
-      sortOddsetByKickoff(tip.selected || []),
-      trackedByKey
-    ),
-    ...filterOpenOddsetTips(
-      sortOddsetByKickoff(tip.selected1x2 || []),
-      trackedByKey
-    ),
-    ...filterOpenOddsetTips(
-      sortOddsetByKickoff(tip.selectedRedCard || []),
-      trackedByKey
-    ),
-    ...filterOpenOddsetTips(
-      sortOddsetByKickoff(tip.selectedYellowCards || []),
-      trackedByKey
-    ),
-    ...filterOpenOddsetTips(
-      sortOddsetByKickoff(tip.selectedCorners || []),
-      trackedByKey
-    ),
-  ];
-  return { tips, trackedByKey };
+  // Tipplistor + godkända kandidater (så sök hittar t.ex. Fiorentina även
+  // om matchen inte fick en av dagens 5 platser).
+  const tips = filterOpenOddsetTips(
+    sortOddsetByKickoff([
+      ...(tip.selected || []),
+      ...(tip.selected1x2 || []),
+      ...(tip.selectedRedCard || []),
+      ...(tip.selectedYellowCards || []),
+      ...(tip.selectedCorners || []),
+      ...(tip.candidates || []),
+      ...(tip.candidates1x2 || []),
+      ...(tip.candidatesRedCard || []),
+      ...(tip.candidatesYellowCards || []),
+      ...(tip.candidatesCorners || []),
+    ]),
+    trackedByKey
+  );
+  const seen = new Set<string>();
+  const deduped: OddsetCandidate[] = [];
+  for (const c of tips) {
+    const key = oddsetTrackKey(c);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(c);
+  }
+  return { tips: deduped, trackedByKey };
 }
 
 function OddsetTopSearch({ tip }: { tip: OddsetDayTip }) {
@@ -6040,6 +6043,20 @@ function OddsetMatchSearch({
 
   const tipMatches = useMemo(() => {
     const byEvent = new Map<number, OddsetTipMatchRow>();
+    // Alla analyserade matcher (mål/kort/hörnor) – även utan app-tips
+    for (const a of tip.matchAssessments || []) {
+      byEvent.set(a.eventId, {
+        eventId: a.eventId,
+        home: a.home,
+        away: a.away,
+        league: a.league,
+        country: a.country,
+        kickoff: a.kickoff,
+        url: a.url,
+        tips: [],
+        assessment: a,
+      });
+    }
     for (const c of tipCandidates) {
       if (c.sport === "hockey") continue;
       const cur = byEvent.get(c.eventId);
@@ -6058,10 +6075,6 @@ function OddsetMatchSearch({
         tips: [c],
         assessment: null,
       });
-    }
-    for (const a of tip.matchAssessments || []) {
-      const row = byEvent.get(a.eventId);
-      if (row) row.assessment = a;
     }
     return [...byEvent.values()].sort(
       (a, b) =>
@@ -6088,8 +6101,23 @@ function OddsetMatchSearch({
                   : "gula kort"
         )
         .join(" ");
+      const a = m.assessment;
+      const assessHay = a
+        ? [
+            a.goals.note,
+            a.cards.note,
+            a.corners.note,
+            a.redCard.note,
+            ...(a.highlights || []),
+            ...(a.tipMarkets || []),
+            "mål",
+            "hörnor",
+            "gula",
+            "rött",
+          ].join(" ")
+        : "";
       const hay =
-        `${m.home} ${m.away} ${m.league} ${m.country} ${markets}`.toLowerCase();
+        `${m.home} ${m.away} ${m.league} ${m.country} ${markets} ${assessHay}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     });
   }, [tipMatches, deferredQuery]);
@@ -6111,9 +6139,9 @@ function OddsetMatchSearch({
     return (
       <div className="oddset-search-sticky" role="search">
         <div className="oddset-search-sticky-inner">
-          <span className="oddset-search-sticky-title">Sök Oddset-tips</span>
+          <span className="oddset-search-sticky-title">Sök Oddset-matcher</span>
           <p className="panel-lead oddset-search-sticky-lead">
-            Inga tippmatcher just nu.
+            Inga analyserade matcher just nu.
           </p>
         </div>
       </div>
@@ -6121,19 +6149,20 @@ function OddsetMatchSearch({
   }
 
   const a = selected?.assessment;
+  const tippedCount = tipMatches.filter((m) => m.tips.length > 0).length;
 
   return (
     <>
       <div className="oddset-search-sticky" role="search">
         <div className="oddset-search-sticky-inner">
           <label className="oddset-search-sticky-title" htmlFor="oddset-match-q">
-            Sök Oddset-tips · all info
+            Sök Oddset-matcher · tips &amp; all info
           </label>
           <input
             id="oddset-match-q"
             type="search"
             className="oddset-search-input"
-            placeholder={`Sök bland ${tipMatches.length} tippmatcher – lag, liga, rött, gula, hörnor…`}
+            placeholder={`Sök bland ${tipMatches.length} matcher (${tippedCount} med tips) – t.ex. Fiorentina, hörnor, gula…`}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -6143,23 +6172,27 @@ function OddsetMatchSearch({
           />
           <ul className="oddset-search-results" role="listbox">
             {filtered.length === 0 ? (
-              <li className="oddset-search-empty">Inga träffar bland tippsen.</li>
+              <li className="oddset-search-empty">
+                Inga träffar bland analyserade matcher.
+              </li>
             ) : (
               filtered.map((m) => {
                 const active = selected?.eventId === m.eventId;
-                const tipLabels = m.tips
-                  .map((t) =>
-                    t.market === "over_1_5" || t.market === "over_2_5"
-                      ? "Ö1,5"
-                      : t.market === "1x2"
-                        ? `1X2 ${t.pick1x2 || ""}`
-                        : t.market === "red_card"
-                          ? "Rött"
-                          : t.market === "corners"
-                            ? `Hörnor Ö${String(t.line ?? "?").replace(".", ",")}`
-                            : `Gula Ö${String(t.line ?? "?").replace(".", ",")}`
-                  )
-                  .join(" · ");
+                const tipLabels = m.tips.length
+                  ? m.tips
+                      .map((t) =>
+                        t.market === "over_1_5" || t.market === "over_2_5"
+                          ? "Ö1,5"
+                          : t.market === "1x2"
+                            ? `1X2 ${t.pick1x2 || ""}`
+                            : t.market === "red_card"
+                              ? "Rött"
+                              : t.market === "corners"
+                                ? `Hörnor Ö${String(t.line ?? "?").replace(".", ",")}`
+                                : `Gula Ö${String(t.line ?? "?").replace(".", ",")}`
+                      )
+                      .join(" · ")
+                  : m.assessment?.highlights?.[0] || "Bedömning";
                 return (
                   <li key={m.eventId}>
                     <button
@@ -6171,7 +6204,9 @@ function OddsetMatchSearch({
                         {m.home} – {m.away}
                       </span>
                       <span className="oddset-search-meta">
-                        {fmtTime(m.kickoff)} · {m.league} · {tipLabels}
+                        {fmtTime(m.kickoff)} · {m.league}
+                        {m.tips.length ? " · " : " · info · "}
+                        {tipLabels}
                       </span>
                     </button>
                   </li>
@@ -6205,16 +6240,23 @@ function OddsetMatchSearch({
           </header>
 
           <h3 className="oddset-search-detail-title">Tips på matchen</h3>
-          <div className="match-cards">
-            {selected.tips.map((c, i) => (
-              <OddsetPickCard
-                key={oddsetTrackKey(c)}
-                c={c}
-                index={i + 1}
-                tracked={trackedByKey.get(oddsetTrackKey(c))}
-              />
-            ))}
-          </div>
+          {selected.tips.length === 0 ? (
+            <p className="panel-lead">
+              Inget tipp från appen på den här matchen just nu – bedömning och
+              odds finns nedan (mål, kort, hörnor).
+            </p>
+          ) : (
+            <div className="match-cards">
+              {selected.tips.map((c, i) => (
+                <OddsetPickCard
+                  key={oddsetTrackKey(c)}
+                  c={c}
+                  index={i + 1}
+                  tracked={trackedByKey.get(oddsetTrackKey(c))}
+                />
+              ))}
+            </div>
+          )}
 
           {a && (
             <>
