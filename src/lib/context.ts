@@ -100,7 +100,7 @@ async function fetchJson(url: string, init?: RequestInit): Promise<unknown | nul
         "User-Agent": "TryckRad/1.0 (analysverktyg)",
         ...(init?.headers ?? {}),
       },
-      next: { revalidate: 300 },
+      cache: "no-store",
     });
     if (!res.ok) return null;
     return res.json();
@@ -199,7 +199,7 @@ async function discoverShlSsgtUuid(): Promise<string | null> {
       "https://www.shl.se/game-stats/standings/standings?count=25",
       {
         headers: { "User-Agent": "TryckRad/1.0" },
-        next: { revalidate: 3600 },
+        cache: "no-store",
       }
     );
     if (!res.ok) return null;

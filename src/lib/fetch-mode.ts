@@ -16,19 +16,14 @@ export function isFreshFetch(): boolean {
 export function upstreamFetchInit(
   extra?: RequestInit & { next?: { revalidate?: number } }
 ): RequestInit {
-  const fresh = isFreshFetch();
+  // Alltid no-store: undvik Vercel Runtime Cache Writes (fri tier 200k).
+  // API-rutter är redan force-dynamic; Data Cache tillför mest kostnad, inte nytta.
+  const { next: _n, ...rest } = extra || {};
   const headers = {
     Accept: "application/json",
     "User-Agent": "MikaelsTips/1.0",
-    ...(extra?.headers as Record<string, string> | undefined),
+    ...(rest.headers as Record<string, string> | undefined),
   };
-  if (fresh) {
-    const { next: _n, ...rest } = extra || {};
-    return { ...rest, headers, cache: "no-store" };
-  }
-  return {
-    ...extra,
-    headers,
-    next: extra?.next ?? { revalidate: 60 },
-  };
+  void isFreshFetch(); // behåll ALS-hook för framtida färskläge
+  return { ...rest, headers, cache: "no-store" };
 }

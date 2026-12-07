@@ -68,7 +68,7 @@ async function fetchText(url: string): Promise<string | null> {
           "User-Agent": "TryckRad/1.0 (nyhetsanalys)",
           Accept: "application/rss+xml, application/xml, text/xml, */*",
         },
-        next: { revalidate: 300 },
+        cache: "no-store",
       });
       if (!res.ok) return null;
       return await res.text();
