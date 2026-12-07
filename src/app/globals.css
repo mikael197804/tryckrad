@@ -1531,6 +1531,11 @@ a.product-btn:hover {
   background: rgba(10, 28, 20, 0.45);
 }
 
+.oddset-search-detail-title {
+  margin: 0.85rem 0 0.45rem;
+  font-size: 1rem;
+}
+
 .oddset-assessment-head {
   display: flex;
   flex-wrap: wrap;
