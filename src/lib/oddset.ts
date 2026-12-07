@@ -99,6 +99,17 @@ export type RedCardInfo = {
 };
 
 /** Samlad bedömning per match – sökbart i Oddset (mål, kort, hörnor). */
+/** Lätt katalograd för Oddset-sök (utan odds). */
+export type OddsetOpenMatch = {
+  eventId: number;
+  home: string;
+  away: string;
+  league: string;
+  country: string;
+  kickoff: string;
+  url: string;
+};
+
 export type OddsetMatchAssessment = {
   eventId: number;
   home: string;
@@ -232,6 +243,11 @@ export type OddsetDayTip = {
    * Alla analyserade fotbollsmatcher med mål/kort/hörnor – för sök & bedömning.
    */
   matchAssessments?: OddsetMatchAssessment[];
+  /**
+   * Öppna fotbollsmatcher (katalog för sök) – även utan färdig bedömning.
+   * Detaljer hämtas vid behov.
+   */
+  openMatches?: OddsetOpenMatch[];
   /** Tips som sparats senaste 8 h, med grönt/rött när resultatet är klart. */
   tracked: OddsetTrackedTip[];
   retentionHours: number;
@@ -3359,6 +3375,20 @@ export async function buildOddsetDayTip(opts?: {
     selectedHockey1x2,
     candidatesHockey1x2: candidatesHockey1x2.slice(0, 18),
     matchAssessments,
+    openMatches: dayEvents.map((ev) => {
+      const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+      const away =
+        ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+      return {
+        eventId: ev.id,
+        home,
+        away,
+        league: ev.group || "",
+        country: countryOf(ev),
+        kickoff: ev.start,
+        url: eventUrl(ev.id),
+      } satisfies OddsetOpenMatch;
+    }),
     tracked,
     retentionHours: ODDSET_TIP_RETENTION_HOURS,
     analyzedCount: toAnalyze.length + hockeyPp.analyzedCount,
@@ -3419,6 +3449,116 @@ export async function settleStoredOddsetTips(
 ): Promise<OddsetTrackedTip[]> {
   if (clientTips?.length) await importOddsetTips(clientTips);
   return settleOddsetTips();
+}
+
+function normalizeSearchText(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9åäö]+/gi, " ")
+    .trim();
+}
+
+/**
+ * Sök öppna Oddset-fotbollsmatcher och returnera den info som finns
+ * (mål/kort/hörnor/1X2 – bara marknader som Oddset erbjuder just nu).
+ */
+export async function searchOddsetMatches(
+  query: string,
+  limit = 8
+): Promise<OddsetMatchAssessment[]> {
+  const q = normalizeSearchText(query);
+  if (q.length < 2) return [];
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  if (!tokens.length) return [];
+
+  const now = Date.now();
+  const minStart = now + OPEN_TIP_LEAD_MS;
+  const footballList = (await kambiFetch(
+    "/listView/football.json?lang=sv_SE&market=SE"
+  )) as {
+    events?: Array<{ event: KambiEvent }>;
+  };
+
+  const scored: Array<{ ev: KambiEvent; score: number }> = [];
+  for (const wrap of footballList?.events || []) {
+    const ev = wrap.event;
+    if (!ev?.id || !ev?.start) continue;
+    if (new Date(ev.start).getTime() < minStart) continue;
+    if (!isSeniorMensMatch(ev)) continue;
+    const home = ev.homeName || ev.name.split(" - ")[0] || ev.name;
+    const away =
+      ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || "";
+    const hay = normalizeSearchText(
+      `${home} ${away} ${ev.group || ""} ${countryOf(ev)} ${ev.name || ""}`
+    );
+    if (!tokens.every((t) => hay.includes(t))) continue;
+    let score = 0;
+    for (const t of tokens) {
+      if (normalizeSearchText(home).includes(t)) score += 3;
+      if (normalizeSearchText(away).includes(t)) score += 3;
+      if (normalizeSearchText(ev.group || "").includes(t)) score += 1;
+    }
+    scored.push({ ev, score });
+  }
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      new Date(a.ev.start).getTime() - new Date(b.ev.start).getTime()
+  );
+  const picks = scored.slice(0, Math.max(1, Math.min(limit, 12))).map((x) => x.ev);
+  if (!picks.length) return [];
+
+  const markets = await fetchMarketsForEvents(picks);
+  const out: OddsetMatchAssessment[] = [];
+  for (const ev of picks) {
+    const m = markets.get(ev.id);
+    if (!m) continue;
+    out.push(buildMatchAssessment(ev, m, []));
+  }
+  return out;
+}
+
+/** Hämta bedömning för en specifik Oddset-match (bara tillgänglig info). */
+export async function assessOddsetEventById(
+  eventId: number
+): Promise<OddsetMatchAssessment | null> {
+  if (!Number.isFinite(eventId) || eventId <= 0) return null;
+  const footballList = (await kambiFetch(
+    "/listView/football.json?lang=sv_SE&market=SE"
+  )) as {
+    events?: Array<{ event: KambiEvent }>;
+  };
+  const wrap = (footballList?.events || []).find((w) => w.event?.id === eventId);
+  let ev = wrap?.event;
+  if (!ev) {
+    // Fallback: hämta event via betoffer-endpointens event-fält om listan saknas
+    try {
+      const data = (await kambiFetch(
+        `/betoffer/event/${eventId}.json?lang=sv_SE&market=SE`
+      )) as { events?: KambiEvent[]; betOffers?: KambiBetOffer[] };
+      ev = data.events?.[0];
+      if (!ev?.id) {
+        // Bygg minimal event om bara betOffers finns
+        const homeOffer = data.betOffers?.[0];
+        void homeOffer;
+        return null;
+      }
+      const markets = extractMarkets(
+        data.betOffers || [],
+        ev.homeName || ev.name.split(" - ")[0] || ev.name,
+        ev.awayName || ev.name.split(" - ").slice(1).join(" - ") || ""
+      );
+      return buildMatchAssessment(ev, markets, []);
+    } catch {
+      return null;
+    }
+  }
+  const markets = await fetchMarketsForEvents([ev]);
+  const m = markets.get(ev.id);
+  if (!m) return null;
+  return buildMatchAssessment(ev, m, []);
 }
 
 export async function getTrackedOddsetTips(): Promise<OddsetTrackedTip[]> {

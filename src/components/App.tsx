@@ -6039,23 +6039,77 @@ function OddsetMatchSearch({
 }) {
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [liveAssessments, setLiveAssessments] = useState<
+    OddsetMatchAssessment[]
+  >([]);
+  const [liveNote, setLiveNote] = useState<string | null>(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+  const liveReq = useRef(0);
 
   const tipMatches = useMemo(() => {
     const byEvent = new Map<number, OddsetTipMatchRow>();
-    // Alla analyserade matcher (mål/kort/hörnor) – även utan app-tips
-    for (const a of tip.matchAssessments || []) {
-      byEvent.set(a.eventId, {
-        eventId: a.eventId,
-        home: a.home,
-        away: a.away,
-        league: a.league,
-        country: a.country,
-        kickoff: a.kickoff,
-        url: a.url,
+    for (const o of tip.openMatches || []) {
+      byEvent.set(o.eventId, {
+        eventId: o.eventId,
+        home: o.home,
+        away: o.away,
+        league: o.league,
+        country: o.country,
+        kickoff: o.kickoff,
+        url: o.url,
         tips: [],
-        assessment: a,
+        assessment: null,
       });
+    }
+    for (const a of tip.matchAssessments || []) {
+      const cur = byEvent.get(a.eventId);
+      if (cur) {
+        cur.assessment = a;
+        cur.home = a.home;
+        cur.away = a.away;
+        cur.league = a.league;
+        cur.country = a.country;
+        cur.kickoff = a.kickoff;
+        cur.url = a.url;
+      } else {
+        byEvent.set(a.eventId, {
+          eventId: a.eventId,
+          home: a.home,
+          away: a.away,
+          league: a.league,
+          country: a.country,
+          kickoff: a.kickoff,
+          url: a.url,
+          tips: [],
+          assessment: a,
+        });
+      }
+    }
+    for (const a of liveAssessments) {
+      const cur = byEvent.get(a.eventId);
+      if (cur) {
+        cur.assessment = a;
+        cur.home = a.home;
+        cur.away = a.away;
+        cur.league = a.league;
+        cur.country = a.country;
+        cur.kickoff = a.kickoff;
+        cur.url = a.url;
+      } else {
+        byEvent.set(a.eventId, {
+          eventId: a.eventId,
+          home: a.home,
+          away: a.away,
+          league: a.league,
+          country: a.country,
+          kickoff: a.kickoff,
+          url: a.url,
+          tips: [],
+          assessment: a,
+        });
+      }
     }
     for (const c of tipCandidates) {
       if (c.sport === "hockey") continue;
@@ -6081,11 +6135,16 @@ function OddsetMatchSearch({
         Date.parse(a.kickoff) - Date.parse(b.kickoff) ||
         a.home.localeCompare(b.home, "sv")
     );
-  }, [tip.matchAssessments, tipCandidates]);
+  }, [tip.matchAssessments, tip.openMatches, tipCandidates, liveAssessments]);
 
   const filtered = useMemo(() => {
     if (!tipMatches.length) return [];
-    if (!deferredQuery) return tipMatches;
+    if (!deferredQuery) {
+      // Utan sök: visa tippade + bedömda först (inte hela katalogen)
+      return tipMatches
+        .filter((m) => m.tips.length > 0 || m.assessment)
+        .slice(0, 40);
+    }
     const tokens = deferredQuery.split(/\s+/).filter(Boolean);
     return tipMatches.filter((m) => {
       const markets = m.tips
@@ -6122,47 +6181,148 @@ function OddsetMatchSearch({
     });
   }, [tipMatches, deferredQuery]);
 
+  // Live-sök mot Oddset när lokal katalog saknar träffar / för mer info
+  useEffect(() => {
+    const q = deferredQuery.trim();
+    if (q.length < 2) {
+      setLiveAssessments([]);
+      setLiveNote(null);
+      setLiveLoading(false);
+      return;
+    }
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const localCatalog = [
+      ...(tip.openMatches || []),
+      ...(tip.matchAssessments || []).map((a) => ({
+        home: a.home,
+        away: a.away,
+        league: a.league,
+        country: a.country,
+        hasAssessment: true as const,
+      })),
+    ];
+    const localHits = localCatalog.filter((m) => {
+      const hay = `${m.home} ${m.away} ${m.league} ${m.country}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+    const hasAssessedLocal = (tip.matchAssessments || []).some((a) => {
+      const hay =
+        `${a.home} ${a.away} ${a.league} ${a.country}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    });
+    // Alltid live-sök så Fiorentina m.fl. får färsk marknadinfo
+    const id = ++liveReq.current;
+    setLiveLoading(true);
+    const t = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/api/oddset/search?q=${encodeURIComponent(q)}`,
+            { cache: "no-store" }
+          );
+          const json = (await res.json()) as {
+            assessments?: OddsetMatchAssessment[];
+            note?: string | null;
+            error?: string;
+          };
+          if (liveReq.current !== id) return;
+          setLiveAssessments(json.assessments || []);
+          setLiveNote(
+            json.assessments?.length
+              ? null
+              : json.note ||
+                  json.error ||
+                  (localHits.length
+                    ? null
+                    : "Ingen öppet Oddset-match hittades.")
+          );
+          if (!json.assessments?.length && hasAssessedLocal) {
+            setLiveNote(null);
+          }
+        } catch {
+          if (liveReq.current !== id) return;
+          setLiveNote("Kunde inte hämta live-info just nu.");
+        } finally {
+          if (liveReq.current === id) setLiveLoading(false);
+        }
+      })();
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [deferredQuery, tip.openMatches, tip.matchAssessments]);
+
   const selected =
     tipMatches.find((m) => m.eventId === selectedId) ||
     (filtered.length === 1 ? filtered[0] : null);
 
+  // Hämta detaljer vid val om bedömning saknas
   useEffect(() => {
-    if (
-      selectedId != null &&
-      !tipMatches.some((m) => m.eventId === selectedId)
-    ) {
-      setSelectedId(null);
-    }
-  }, [tipMatches, selectedId]);
-
-  if (!tipMatches.length) {
-    return (
-      <div className="oddset-search-sticky" role="search">
-        <div className="oddset-search-sticky-inner">
-          <span className="oddset-search-sticky-title">Sök Oddset-matcher</span>
-          <p className="panel-lead oddset-search-sticky-lead">
-            Inga analyserade matcher just nu.
-          </p>
-        </div>
-      </div>
-    );
-  }
+    if (!selectedId) return;
+    const row = tipMatches.find((m) => m.eventId === selectedId);
+    if (!row || row.assessment) return;
+    let cancelled = false;
+    setDetailLoading(true);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/oddset/search?eventId=${selectedId}`,
+          { cache: "no-store" }
+        );
+        const json = (await res.json()) as {
+          assessment?: OddsetMatchAssessment;
+        };
+        if (cancelled || !json.assessment) return;
+        setLiveAssessments((prev) => {
+          const rest = prev.filter((a) => a.eventId !== json.assessment!.eventId);
+          return [...rest, json.assessment!];
+        });
+      } catch {
+        /* behåll katalograden */
+      } finally {
+        if (!cancelled) setDetailLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, tipMatches]);
 
   const a = selected?.assessment;
-  const tippedCount = tipMatches.filter((m) => m.tips.length > 0).length;
+  const catalogCount = tip.openMatches?.length || tipMatches.length;
+
+  const has1x2 =
+    a &&
+    (a.matchOdds.one != null ||
+      a.matchOdds.x != null ||
+      a.matchOdds.two != null);
+  const hasGoals =
+    a &&
+    (a.goals.odds15 != null ||
+      a.goals.odds25 != null ||
+      a.goals.odds35 != null ||
+      a.goals.under15 != null ||
+      a.goals.under25 != null ||
+      a.goals.bttsYes != null ||
+      a.goals.expectedGoals != null);
+  const hasCards = a && a.cards.overLine != null;
+  const hasRed = a && a.redCard.oddsYes != null;
+  const hasCorners =
+    a &&
+    (a.corners.overLine != null ||
+      a.corners.mostHome != null ||
+      a.corners.mostAway != null);
 
   return (
     <>
       <div className="oddset-search-sticky" role="search">
         <div className="oddset-search-sticky-inner">
           <label className="oddset-search-sticky-title" htmlFor="oddset-match-q">
-            Sök Oddset-matcher · tips &amp; all info
+            Sök matcher · bara tillgänglig info
           </label>
           <input
             id="oddset-match-q"
             type="search"
             className="oddset-search-input"
-            placeholder={`Sök bland ${tipMatches.length} matcher (${tippedCount} med tips) – t.ex. Fiorentina, hörnor, gula…`}
+            placeholder={`Sök lag/liga bland ${catalogCount} öppna matcher – t.ex. Fiorentina…`}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -6171,9 +6331,15 @@ function OddsetMatchSearch({
             autoComplete="off"
           />
           <ul className="oddset-search-results" role="listbox">
-            {filtered.length === 0 ? (
+            {liveLoading && deferredQuery.length >= 2 ? (
+              <li className="oddset-search-empty">Söker Oddset…</li>
+            ) : null}
+            {!liveLoading && filtered.length === 0 ? (
               <li className="oddset-search-empty">
-                Inga träffar bland analyserade matcher.
+                {deferredQuery.length >= 2
+                  ? liveNote ||
+                    "Ingen öppet Oddset-match hittades – prova annat lagnamn."
+                  : "Skriv ett lagnamn för att söka (t.ex. Fiorentina)."}
               </li>
             ) : (
               filtered.map((m) => {
@@ -6192,7 +6358,9 @@ function OddsetMatchSearch({
                                 : `Gula Ö${String(t.line ?? "?").replace(".", ",")}`
                       )
                       .join(" · ")
-                  : m.assessment?.highlights?.[0] || "Bedömning";
+                  : m.assessment
+                    ? m.assessment.highlights?.[0] || "Info"
+                    : "Öppen match";
                 return (
                   <li key={m.eventId}>
                     <button
@@ -6204,8 +6372,7 @@ function OddsetMatchSearch({
                         {m.home} – {m.away}
                       </span>
                       <span className="oddset-search-meta">
-                        {fmtTime(m.kickoff)} · {m.league}
-                        {m.tips.length ? " · " : " · info · "}
+                        {fmtTime(m.kickoff)} · {m.league || "Oddset"} ·{" "}
                         {tipLabels}
                       </span>
                     </button>
@@ -6239,30 +6406,35 @@ function OddsetMatchSearch({
             </a>
           </header>
 
-          <h3 className="oddset-search-detail-title">Tips på matchen</h3>
-          {selected.tips.length === 0 ? (
-            <p className="panel-lead">
-              Inget tipp från appen på den här matchen just nu – bedömning och
-              odds finns nedan (mål, kort, hörnor).
-            </p>
-          ) : (
-            <div className="match-cards">
-              {selected.tips.map((c, i) => (
-                <OddsetPickCard
-                  key={oddsetTrackKey(c)}
-                  c={c}
-                  index={i + 1}
-                  tracked={trackedByKey.get(oddsetTrackKey(c))}
-                />
-              ))}
-            </div>
+          {selected.tips.length > 0 && (
+            <>
+              <h3 className="oddset-search-detail-title">Tips på matchen</h3>
+              <div className="match-cards">
+                {selected.tips.map((c, i) => (
+                  <OddsetPickCard
+                    key={oddsetTrackKey(c)}
+                    c={c}
+                    index={i + 1}
+                    tracked={trackedByKey.get(oddsetTrackKey(c))}
+                  />
+                ))}
+              </div>
+            </>
           )}
 
-          {a && (
+          {detailLoading && !a ? (
+            <p className="panel-lead">Hämtar tillgänglig matchinfo…</p>
+          ) : null}
+
+          {a ? (
             <>
               <h3 className="oddset-search-detail-title">
-                All info · odds &amp; marknader
+                Tillgänglig info · odds &amp; marknader
               </h3>
+              <p className="panel-lead">
+                Visar bara marknader Oddset har just nu – saknas hörnor/kort
+                visas de inte.
+              </p>
               {a.highlights.length > 0 && (
                 <div className="match-card-flags">
                   {a.highlights.slice(0, 6).map((h) => (
@@ -6273,138 +6445,189 @@ function OddsetMatchSearch({
                 </div>
               )}
               <div className="oddset-assessment-grid">
-                <div className="oddset-assessment-block">
-                  <h3>1X2</h3>
-                  <p className="reason">
-                    1 {fmtOdds(a.matchOdds.one)} · X {fmtOdds(a.matchOdds.x)} ·
-                    2 {fmtOdds(a.matchOdds.two)}
-                  </p>
-                </div>
-                <div className="oddset-assessment-block">
-                  <h3>Mål</h3>
-                  <p className="reason">{a.goals.note}</p>
-                  <div className="match-card-meta">
-                    <span className="odds">
-                      Ö1,5 {fmtOdds(a.goals.odds15)}
-                    </span>
-                    <span className="odds">
-                      Ö2,5 {fmtOdds(a.goals.odds25)}
-                    </span>
-                    <span className="odds">
-                      Ö3,5 {fmtOdds(a.goals.odds35)}
-                    </span>
-                    <span className="odds">
-                      U1,5 {fmtOdds(a.goals.under15)}
-                    </span>
-                    <span className="odds">
-                      U2,5 {fmtOdds(a.goals.under25)}
-                    </span>
-                    <span className="odds">
-                      BTTS Ja {fmtOdds(a.goals.bttsYes)}
-                    </span>
-                    <span className="odds">
-                      BTTS Nej {fmtOdds(a.goals.bttsNo)}
-                    </span>
-                    <span className="odds">
-                      xG{" "}
-                      {a.goals.expectedGoals != null
-                        ? a.goals.expectedGoals.toFixed(2).replace(".", ",")
-                        : "–"}
-                    </span>
-                    <span className="odds">
-                      P(≥2){" "}
-                      {a.goals.over15ProbPct != null
-                        ? `${String(a.goals.over15ProbPct).replace(".", ",")}%`
-                        : "–"}
-                    </span>
+                {has1x2 && (
+                  <div className="oddset-assessment-block">
+                    <h3>1X2</h3>
+                    <p className="reason">
+                      1 {fmtOdds(a.matchOdds.one)} · X{" "}
+                      {fmtOdds(a.matchOdds.x)} · 2 {fmtOdds(a.matchOdds.two)}
+                    </p>
                   </div>
-                </div>
-                <div className="oddset-assessment-block">
-                  <h3>Antal gula kort</h3>
-                  <p className="reason">
-                    {a.cards.overLine != null
-                      ? `Linje ${String(a.cards.overLine).replace(".", ",")} gula/kort`
-                      : "Ingen linje just nu"}
-                    {a.cards.overProbPct != null
-                      ? ` · ~${a.cards.overProbPct}% chans över`
-                      : ""}
-                  </p>
-                  <p className="reason">{a.cards.note}</p>
-                  <div className="match-card-meta">
-                    <span className="odds">
-                      Ö{" "}
-                      {a.cards.overLine != null
-                        ? String(a.cards.overLine).replace(".", ",")
-                        : "–"}{" "}
-                      {fmtOdds(a.cards.overOdds)}
-                    </span>
-                    <span className="odds">
-                      U {fmtOdds(a.cards.underOdds)}
-                    </span>
+                )}
+                {hasGoals && (
+                  <div className="oddset-assessment-block">
+                    <h3>Mål</h3>
+                    {a.goals.note &&
+                    a.goals.note !== "Ingen tydlig målmarknad" ? (
+                      <p className="reason">{a.goals.note}</p>
+                    ) : null}
+                    <div className="match-card-meta">
+                      {a.goals.odds15 != null && (
+                        <span className="odds">
+                          Ö1,5 {fmtOdds(a.goals.odds15)}
+                        </span>
+                      )}
+                      {a.goals.odds25 != null && (
+                        <span className="odds">
+                          Ö2,5 {fmtOdds(a.goals.odds25)}
+                        </span>
+                      )}
+                      {a.goals.odds35 != null && (
+                        <span className="odds">
+                          Ö3,5 {fmtOdds(a.goals.odds35)}
+                        </span>
+                      )}
+                      {a.goals.under15 != null && (
+                        <span className="odds">
+                          U1,5 {fmtOdds(a.goals.under15)}
+                        </span>
+                      )}
+                      {a.goals.under25 != null && (
+                        <span className="odds">
+                          U2,5 {fmtOdds(a.goals.under25)}
+                        </span>
+                      )}
+                      {a.goals.bttsYes != null && (
+                        <span className="odds">
+                          BTTS Ja {fmtOdds(a.goals.bttsYes)}
+                        </span>
+                      )}
+                      {a.goals.bttsNo != null && (
+                        <span className="odds">
+                          BTTS Nej {fmtOdds(a.goals.bttsNo)}
+                        </span>
+                      )}
+                      {a.goals.expectedGoals != null && (
+                        <span className="odds">
+                          xG{" "}
+                          {a.goals.expectedGoals.toFixed(2).replace(".", ",")}
+                        </span>
+                      )}
+                      {a.goals.over15ProbPct != null && (
+                        <span className="odds">
+                          P(≥2){" "}
+                          {`${String(a.goals.over15ProbPct).replace(".", ",")}%`}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                <div className="oddset-assessment-block">
-                  <h3>Rött kort</h3>
-                  <p className="reason">{a.redCard.note}</p>
-                  <div className="match-card-meta">
-                    <span className="odds">
-                      Ja {fmtOdds(a.redCard.oddsYes)}
-                    </span>
-                    <span className="odds">
-                      Risk{" "}
-                      {a.redCard.probabilityPct != null
-                        ? `${a.redCard.probabilityPct}%`
-                        : "–"}
-                    </span>
+                )}
+                {hasCards && (
+                  <div className="oddset-assessment-block">
+                    <h3>Antal gula kort</h3>
+                    <p className="reason">
+                      Linje {String(a.cards.overLine).replace(".", ",")}{" "}
+                      gula/kort
+                      {a.cards.overProbPct != null
+                        ? ` · ~${a.cards.overProbPct}% chans över`
+                        : ""}
+                    </p>
+                    {a.cards.note ? (
+                      <p className="reason">{a.cards.note}</p>
+                    ) : null}
+                    <div className="match-card-meta">
+                      <span className="odds">
+                        Ö {String(a.cards.overLine).replace(".", ",")}{" "}
+                        {fmtOdds(a.cards.overOdds)}
+                      </span>
+                      {a.cards.underOdds != null && (
+                        <span className="odds">
+                          U {fmtOdds(a.cards.underOdds)}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="match-card-flags">
-                    <RivalryPill
-                      level={a.rivalry.level}
-                      note={a.rivalry.note}
-                    />
-                    <RedCardPill
-                      level={a.redCard.level}
-                      note={a.redCard.note}
-                      probabilityPct={a.redCard.probabilityPct}
-                    />
+                )}
+                {hasRed && (
+                  <div className="oddset-assessment-block">
+                    <h3>Rött kort</h3>
+                    {a.redCard.note ? (
+                      <p className="reason">{a.redCard.note}</p>
+                    ) : null}
+                    <div className="match-card-meta">
+                      <span className="odds">
+                        Ja {fmtOdds(a.redCard.oddsYes)}
+                      </span>
+                      {a.redCard.probabilityPct != null && (
+                        <span className="odds">
+                          Risk {a.redCard.probabilityPct}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="match-card-flags">
+                      <RivalryPill
+                        level={a.rivalry.level}
+                        note={a.rivalry.note}
+                      />
+                      <RedCardPill
+                        level={a.redCard.level}
+                        note={a.redCard.note}
+                        probabilityPct={a.redCard.probabilityPct}
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="oddset-assessment-block">
-                  <h3>Antal hörnor</h3>
-                  <p className="reason">
-                    {a.corners.overLine != null
-                      ? `Linje ${String(a.corners.overLine).replace(".", ",")} hörnor`
-                      : "Ingen linje just nu"}
-                    {a.corners.overProbPct != null
-                      ? ` · ~${a.corners.overProbPct}% chans över`
-                      : ""}
-                  </p>
-                  <p className="reason">{a.corners.note}</p>
-                  <div className="match-card-meta">
-                    <span className="odds">
-                      Ö{" "}
-                      {a.corners.overLine != null
-                        ? String(a.corners.overLine).replace(".", ",")
-                        : "–"}{" "}
-                      {fmtOdds(a.corners.overOdds)}
-                    </span>
-                    <span className="odds">
-                      U {fmtOdds(a.corners.underOdds)}
-                    </span>
-                    <span className="odds">
-                      Flest 1 {fmtOdds(a.corners.mostHome)}
-                    </span>
-                    <span className="odds">
-                      X {fmtOdds(a.corners.mostDraw)}
-                    </span>
-                    <span className="odds">
-                      2 {fmtOdds(a.corners.mostAway)}
-                    </span>
+                )}
+                {hasCorners && (
+                  <div className="oddset-assessment-block">
+                    <h3>Antal hörnor</h3>
+                    {a.corners.overLine != null ? (
+                      <p className="reason">
+                        Linje {String(a.corners.overLine).replace(".", ",")}{" "}
+                        hörnor
+                        {a.corners.overProbPct != null
+                          ? ` · ~${a.corners.overProbPct}% chans över`
+                          : ""}
+                      </p>
+                    ) : null}
+                    {a.corners.note && a.corners.note !== "Ingen hörnmarknad" ? (
+                      <p className="reason">{a.corners.note}</p>
+                    ) : null}
+                    <div className="match-card-meta">
+                      {a.corners.overLine != null && (
+                        <span className="odds">
+                          Ö {String(a.corners.overLine).replace(".", ",")}{" "}
+                          {fmtOdds(a.corners.overOdds)}
+                        </span>
+                      )}
+                      {a.corners.underOdds != null && (
+                        <span className="odds">
+                          U {fmtOdds(a.corners.underOdds)}
+                        </span>
+                      )}
+                      {a.corners.mostHome != null && (
+                        <span className="odds">
+                          Flest 1 {fmtOdds(a.corners.mostHome)}
+                        </span>
+                      )}
+                      {a.corners.mostDraw != null && (
+                        <span className="odds">
+                          X {fmtOdds(a.corners.mostDraw)}
+                        </span>
+                      )}
+                      {a.corners.mostAway != null && (
+                        <span className="odds">
+                          2 {fmtOdds(a.corners.mostAway)}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
+              {!has1x2 &&
+              !hasGoals &&
+              !hasCards &&
+              !hasRed &&
+              !hasCorners ? (
+                <p className="panel-lead">
+                  Oddset har ingen spelbar marknad för den här matchen just nu.
+                </p>
+              ) : null}
             </>
-          )}
+          ) : !detailLoading ? (
+            <p className="panel-lead">
+              Ingen detaljinfo hämtad ännu – klicka igen eller sök på lagnamnet.
+            </p>
+          ) : null}
         </article>
       )}
     </>
