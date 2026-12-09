@@ -23,6 +23,22 @@ export type MatchCornersResult = {
   sourceName: string;
 };
 
+/** Statistik för första 45 min (1:a halvlek). */
+export type FirstHalfStatsResult = {
+  homeGoals: number;
+  awayGoals: number;
+  totalGoals: number;
+  yellowCards: number;
+  redCards: number;
+  /** Oddset antal kort ≈ gul=1, rött=2. */
+  totalCardPoints: number;
+  corners: number;
+  /** Halvlek klar (HT / 2H / FT) – då settlas 1H-tips. */
+  halfComplete: boolean;
+  status: "live" | "final";
+  sourceName: string;
+};
+
 type EspnCompetitor = {
   homeAway?: string;
   score?: string | number;
@@ -468,4 +484,203 @@ export async function lookupMatchCorners(input: {
     status: found.status,
     sourceName: found.ev.name || `${input.home} – ${input.away}`,
   };
+}
+
+type EspnPeriodClock = {
+  number?: number;
+  displayValue?: string;
+};
+
+type EspnCommentaryItem = {
+  time?: { displayValue?: string };
+  text?: string;
+  play?: {
+    type?: { id?: string; text?: string; abbreviation?: string };
+    text?: string;
+    period?: EspnPeriodClock;
+    clock?: { displayValue?: string };
+    scoringPlay?: boolean;
+  };
+};
+
+function isFirstHalfPeriod(period: EspnPeriodClock | undefined): boolean {
+  if (!period) return false;
+  if (period.number === 1) return true;
+  const label = String(period.displayValue || "").toLowerCase();
+  return /1st|first|1:a|halvlek\s*1|period\s*1/i.test(label);
+}
+
+function classifyCommentaryEvent(
+  item: EspnCommentaryItem
+): "goal" | "yellow" | "red" | "corner" | null {
+  const typeText = String(
+    item.play?.type?.text || item.play?.type?.abbreviation || ""
+  ).toLowerCase();
+  const blob = `${typeText} ${item.play?.text || ""} ${item.text || ""}`.toLowerCase();
+  if (
+    /red\s*card|second\s*yellow|straight\s*red|rött\s*kort|utvisning/.test(blob)
+  ) {
+    return "red";
+  }
+  if (/yellow\s*card|gult\s*kort|booking/.test(blob)) return "yellow";
+  if (/corner\s*kick|corner|hörn/.test(blob) && !/won|earned/.test(typeText)) {
+    return "corner";
+  }
+  if (
+    item.play?.scoringPlay ||
+    (/^goal\b|\bgoal\b|mål/.test(blob) &&
+      !/own\s*goal\s*disallowed|goal\s*kick|no\s*goal/.test(blob))
+  ) {
+    // Own goals still count as goals for total 1H
+    if (/goal\s*kick|kick[\s-]*off/.test(blob)) return null;
+    if (/\bgoal\b|scoring|mål|own\s*goal/.test(blob)) return "goal";
+  }
+  return null;
+}
+
+function parseFirstHalfFromSummary(
+  json: {
+    header?: {
+      competitions?: Array<{
+        competitors?: Array<{
+          homeAway?: string;
+          linescores?: Array<{ value?: number | string; period?: number }>;
+        }>;
+        status?: {
+          type?: { name?: string; state?: string; completed?: boolean };
+          period?: number;
+        };
+      }>;
+    };
+    commentary?: EspnCommentaryItem[];
+    keyEvents?: EspnCommentaryItem[];
+  },
+  matchStatus: "live" | "final",
+  sourceName: string
+): FirstHalfStatsResult | null {
+  const comps = json.header?.competitions?.[0];
+  const competitors = comps?.competitors || [];
+  const home = competitors.find((c) => c.homeAway === "home");
+  const away = competitors.find((c) => c.homeAway === "away");
+
+  const periodValue = (
+    c:
+      | {
+          linescores?: Array<{ value?: number | string; period?: number }>;
+        }
+      | undefined,
+    period: number
+  ): number | null => {
+    const ls = c?.linescores || [];
+    const hit = ls.find((x) => x.period === period) || ls[period - 1];
+    if (!hit || hit.value == null || hit.value === "") return null;
+    const n = Number(hit.value);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  let homeGoals = periodValue(home, 1);
+  let awayGoals = periodValue(away, 1);
+
+  const statusName = String(comps?.status?.type?.name || "").toUpperCase();
+  const statusPeriod = comps?.status?.period;
+  const halfComplete =
+    matchStatus === "final" ||
+    statusName.includes("HALF") ||
+    statusName.includes("SECOND") ||
+    statusName === "STATUS_HALFTIME" ||
+    (typeof statusPeriod === "number" && statusPeriod >= 2);
+
+  let yellow = 0;
+  let red = 0;
+  let corners = 0;
+  let goalsFromEvents = 0;
+  const events = [
+    ...(json.keyEvents || []),
+    ...(json.commentary || []),
+  ];
+  const seen = new Set<string>();
+  for (const item of events) {
+    const period = item.play?.period;
+    if (period) {
+      if (!isFirstHalfPeriod(period)) continue;
+    } else {
+      // Saknar period → räkna bara om klocka ≤ 45'
+      const clock =
+        item.play?.clock?.displayValue || item.time?.displayValue || "";
+      const m = String(clock).match(/(\d{1,3})/);
+      const minute = m ? Number(m[1]) : NaN;
+      if (!(Number.isFinite(minute) && minute <= 45)) continue;
+    }
+    const kind = classifyCommentaryEvent(item);
+    if (!kind) continue;
+    const key = `${kind}|${item.play?.clock?.displayValue || item.time?.displayValue || ""}|${item.play?.text || item.text || ""}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (kind === "yellow") yellow += 1;
+    else if (kind === "red") red += 1;
+    else if (kind === "corner") corners += 1;
+    else if (kind === "goal") goalsFromEvents += 1;
+  }
+
+  if (homeGoals == null && awayGoals == null) {
+    if (!halfComplete && goalsFromEvents === 0 && events.length === 0) {
+      return null;
+    }
+    // Fallback utan linescores: totala 1H-mål från events
+    homeGoals = goalsFromEvents;
+    awayGoals = 0;
+  } else {
+    homeGoals = homeGoals ?? 0;
+    awayGoals = awayGoals ?? 0;
+  }
+
+  return {
+    homeGoals,
+    awayGoals,
+    totalGoals: homeGoals + awayGoals,
+    yellowCards: yellow,
+    redCards: red,
+    totalCardPoints: yellow + red * 2,
+    corners,
+    halfComplete,
+    status: matchStatus,
+    sourceName,
+  };
+}
+
+/**
+ * 1:a halvlek via ESPN summary:
+ * mål från linescores (period 1), kort/hörnor/rött från commentary/keyEvents.
+ */
+export async function lookupFirstHalfStats(input: {
+  home: string;
+  away: string;
+  kickoff: string;
+}): Promise<FirstHalfStatsResult | null> {
+  const found = await findEspnMatchEvent(input);
+  if (!found?.ev?.id) return null;
+  try {
+    const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${found.ev.id}`;
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept-Language": "sv-SE,sv;q=0.9,en;q=0.8",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as Parameters<
+      typeof parseFirstHalfFromSummary
+    >[0];
+    return parseFirstHalfFromSummary(
+      json,
+      found.status,
+      found.ev.name || `${input.home} – ${input.away}`
+    );
+  } catch {
+    return null;
+  }
 }

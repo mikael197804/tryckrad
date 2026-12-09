@@ -1,6 +1,7 @@
 import type { OddsetCandidate } from "./oddset";
 import { learnFromSettledTips } from "./oddsetLearning";
 import {
+  lookupFirstHalfStats,
   lookupMatchCards,
   lookupMatchCorners,
   lookupMatchScore,
@@ -42,6 +43,18 @@ export function oddsetTipKey(
   }
   if (t.market === "red_card") {
     return `${t.eventId}:red_card`;
+  }
+  if (t.market === "fh_goals") {
+    return `${t.eventId}:fh_goals:${t.line ?? "?"}`;
+  }
+  if (t.market === "fh_yellow_cards") {
+    return `${t.eventId}:fh_yellow_cards:${t.line ?? "?"}`;
+  }
+  if (t.market === "fh_corners") {
+    return `${t.eventId}:fh_corners:${t.line ?? "?"}`;
+  }
+  if (t.market === "fh_red_card") {
+    return `${t.eventId}:fh_red_card`;
   }
   return `${t.eventId}:${t.market || "over_1_5"}`;
 }
@@ -357,6 +370,121 @@ function applyCorners(
   };
 }
 
+function applyFirstHalf(
+  tip: OddsetTrackedTip,
+  fh: NonNullable<Awaited<ReturnType<typeof lookupFirstHalfStats>>>
+): OddsetTrackedTip {
+  const canSettle = fh.halfComplete || fh.status === "final";
+  const liveBase = {
+    homeGoals: fh.homeGoals,
+    awayGoals: fh.awayGoals,
+    totalGoals: fh.totalGoals,
+    yellowCards: fh.yellowCards,
+    redCards: fh.redCards,
+    corners: fh.corners,
+  };
+
+  if (tip.market === "fh_red_card") {
+    const hit = fh.redCards >= 1;
+    if (!canSettle && !hit) {
+      return {
+        ...tip,
+        ...liveBase,
+        outcome: "live",
+        settledAt: null,
+        resultNote: `1H live · ${fh.redCards} rött · väntar på halvtid`,
+      };
+    }
+    return {
+      ...tip,
+      ...liveBase,
+      outcome: hit ? "won" : "lost",
+      settledAt: new Date().toISOString(),
+      resultNote: hit
+        ? `Rätt · rött i 1H (${fh.homeGoals}–${fh.awayGoals} HT)`
+        : `Fel · inget rött i 1H (${fh.homeGoals}–${fh.awayGoals} HT)`,
+    };
+  }
+
+  if (tip.market === "fh_goals") {
+    const line = tip.line ?? 0.5;
+    const hit = fh.totalGoals > line;
+    if (!canSettle && !hit) {
+      return {
+        ...tip,
+        ...liveBase,
+        outcome: "live",
+        settledAt: null,
+        resultNote: `1H live · ${fh.homeGoals}–${fh.awayGoals} · Över ${String(line).replace(".", ",")}`,
+      };
+    }
+    return {
+      ...tip,
+      ...liveBase,
+      outcome: hit ? "won" : "lost",
+      settledAt: new Date().toISOString(),
+      resultNote: hit
+        ? `Rätt · 1H ${fh.homeGoals}–${fh.awayGoals} (Över ${String(line).replace(".", ",")})`
+        : `Fel · 1H ${fh.homeGoals}–${fh.awayGoals} (Under ${String(line).replace(".", ",")})`,
+    };
+  }
+
+  if (tip.market === "fh_yellow_cards") {
+    const line = tip.line ?? 1.5;
+    const points = fh.totalCardPoints;
+    const hit = points > line;
+    if (!canSettle && !hit) {
+      return {
+        ...tip,
+        ...liveBase,
+        outcome: "live",
+        settledAt: null,
+        resultNote: `1H live · ${fh.yellowCards} gula · ${fh.redCards} röda (${points}) · Över ${String(line).replace(".", ",")}`,
+      };
+    }
+    return {
+      ...tip,
+      ...liveBase,
+      outcome: hit ? "won" : "lost",
+      settledAt: new Date().toISOString(),
+      resultNote: hit
+        ? `Rätt · 1H kort ${points} (> ${String(line).replace(".", ",")})`
+        : `Fel · 1H kort ${points} (≤ ${String(line).replace(".", ",")})`,
+    };
+  }
+
+  // fh_corners
+  const line = tip.line ?? 4.5;
+  const hit = fh.corners > line;
+  if (!canSettle && !hit) {
+    return {
+      ...tip,
+      ...liveBase,
+      outcome: "live",
+      settledAt: null,
+      resultNote: `1H live · ${fh.corners} hörnor · Över ${String(line).replace(".", ",")}`,
+    };
+  }
+  return {
+    ...tip,
+    ...liveBase,
+    outcome: hit ? "won" : "lost",
+    settledAt: new Date().toISOString(),
+    resultNote: hit
+      ? `Rätt · 1H ${fh.corners} hörnor (> ${String(line).replace(".", ",")})`
+      : `Fel · 1H ${fh.corners} hörnor (≤ ${String(line).replace(".", ",")})`,
+  };
+}
+
+function isFirstHalfMarket(market: string | undefined): boolean {
+  return (
+    market === "fh_goals" ||
+    market === "fh_red_card" ||
+    market === "fh_yellow_cards" ||
+    market === "fh_corners"
+  );
+}
+
 /** Uppdatera resultat för alla tips inom 8 h. */
 export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
   await ensureLoaded();
@@ -375,6 +503,25 @@ export async function settleOddsetTips(): Promise<OddsetTrackedTip[]> {
       continue;
     }
     try {
+      if (isFirstHalfMarket(tip.market)) {
+        const fh = await lookupFirstHalfStats({
+          home: tip.home,
+          away: tip.away,
+          kickoff: tip.kickoff,
+        });
+        if (!fh) {
+          updated.push({
+            ...tip,
+            outcome: "live",
+            settledAt: null,
+            resultNote: tip.resultNote || "1H · väntar på halvleksstatistik…",
+          });
+          continue;
+        }
+        updated.push(applyFirstHalf(tip, fh));
+        continue;
+      }
+
       if (tip.market === "red_card" || tip.market === "yellow_cards") {
         const cards = await lookupMatchCards({
           home: tip.home,

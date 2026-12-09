@@ -423,6 +423,136 @@ async function settleOddsetPick(pick: HistoryPick): Promise<HistoryPick> {
   }
 
   if (
+    pick.market === "fh_goals" ||
+    pick.market === "fh_red_card" ||
+    pick.market === "fh_yellow_cards" ||
+    pick.market === "fh_corners"
+  ) {
+    try {
+      const { lookupFirstHalfStats } = await import("./oddsetSettle");
+      const fh = await lookupFirstHalfStats({
+        home: pick.home,
+        away: pick.away,
+        kickoff: pick.kickoff,
+      });
+      if (!fh) {
+        if (Number.isFinite(kick) && Date.now() >= kick + 60 * 1000) {
+          return {
+            ...pick,
+            status: "live",
+            resultNote: pick.resultNote || "1H · väntar på halvleksstatistik…",
+          };
+        }
+        return {
+          ...pick,
+          resultNote: pick.resultNote || "Väntar på 1H-statistik…",
+        };
+      }
+      const canSettle = fh.halfComplete || fh.status === "final";
+      if (pick.market === "fh_red_card") {
+        const hit = fh.redCards >= 1;
+        if (!canSettle && !hit) {
+          return {
+            ...pick,
+            status: "live",
+            actual: `${fh.redCards} rött 1H`,
+            resultNote: `1H live · ${fh.redCards} rött · väntar på halvtid`,
+          };
+        }
+        return {
+          ...pick,
+          status: hit ? "won" : "lost",
+          actual: `${fh.redCards} rött 1H`,
+          settledAt: pick.settledAt || new Date().toISOString(),
+          resultNote: hit
+            ? `Rätt · rött i 1H (${fh.homeGoals}–${fh.awayGoals} HT)`
+            : `Fel · inget rött i 1H (${fh.homeGoals}–${fh.awayGoals} HT)`,
+        };
+      }
+      if (pick.market === "fh_goals") {
+        const line = Number(
+          (pick.pick[0] || "over_0_5").replace(/^over_/, "").replace("_", ".")
+        );
+        const threshold = Number.isFinite(line) ? line : 0.5;
+        const hit = fh.totalGoals > threshold;
+        if (!canSettle && !hit) {
+          return {
+            ...pick,
+            status: "live",
+            actual: `${fh.homeGoals}-${fh.awayGoals}`,
+            resultNote: `1H live · ${fh.homeGoals}–${fh.awayGoals} · Över ${String(threshold).replace(".", ",")}`,
+          };
+        }
+        return {
+          ...pick,
+          status: hit ? "won" : "lost",
+          actual: `${fh.homeGoals}-${fh.awayGoals}`,
+          settledAt: pick.settledAt || new Date().toISOString(),
+          resultNote: hit
+            ? `Rätt · 1H ${fh.homeGoals}–${fh.awayGoals} (Över ${String(threshold).replace(".", ",")})`
+            : `Fel · 1H ${fh.homeGoals}–${fh.awayGoals} (Under ${String(threshold).replace(".", ",")})`,
+        };
+      }
+      if (pick.market === "fh_yellow_cards") {
+        const line = Number(
+          (pick.pick[0] || "over_1_5").replace(/^over_/, "").replace("_", ".")
+        );
+        const threshold = Number.isFinite(line) ? line : 1.5;
+        const points = fh.totalCardPoints;
+        const hit = points > threshold;
+        if (!canSettle && !hit) {
+          return {
+            ...pick,
+            status: "live",
+            actual: `${fh.yellowCards} gula 1H`,
+            resultNote: `1H live · ${points} kortpoäng · Över ${String(threshold).replace(".", ",")}`,
+          };
+        }
+        return {
+          ...pick,
+          status: hit ? "won" : "lost",
+          actual: `${fh.yellowCards} gula 1H`,
+          settledAt: pick.settledAt || new Date().toISOString(),
+          resultNote: hit
+            ? `Rätt · 1H kort ${points} (> ${String(threshold).replace(".", ",")})`
+            : `Fel · 1H kort ${points} (≤ ${String(threshold).replace(".", ",")})`,
+        };
+      }
+      const line = Number(
+        (pick.pick[0] || "over_4_5").replace(/^over_/, "").replace("_", ".")
+      );
+      const threshold = Number.isFinite(line) ? line : 4.5;
+      const hit = fh.corners > threshold;
+      if (!canSettle && !hit) {
+        return {
+          ...pick,
+          status: "live",
+          actual: `${fh.corners} hörnor 1H`,
+          resultNote: `1H live · ${fh.corners} hörnor · Över ${String(threshold).replace(".", ",")}`,
+        };
+      }
+      return {
+        ...pick,
+        status: hit ? "won" : "lost",
+        actual: `${fh.corners} hörnor 1H`,
+        settledAt: pick.settledAt || new Date().toISOString(),
+        resultNote: hit
+          ? `Rätt · 1H ${fh.corners} hörnor (> ${String(threshold).replace(".", ",")})`
+          : `Fel · 1H ${fh.corners} hörnor (≤ ${String(threshold).replace(".", ",")})`,
+      };
+    } catch {
+      return {
+        ...pick,
+        status:
+          Number.isFinite(kick) && Date.now() >= kick + 60 * 1000
+            ? "live"
+            : pick.status,
+        resultNote: pick.resultNote || "1H · väntar på statistik…",
+      };
+    }
+  }
+
+  if (
     pick.market === "red_card" ||
     pick.market === "yellow_cards" ||
     pick.market === "corners"

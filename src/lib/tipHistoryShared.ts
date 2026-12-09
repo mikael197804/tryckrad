@@ -32,6 +32,10 @@ export type HistoryPick = {
     | "red_card"
     | "yellow_cards"
     | "corners"
+    | "fh_goals"
+    | "fh_red_card"
+    | "fh_yellow_cards"
+    | "fh_corners"
     | "mal"
     | "atg_win"
     | "atg_twin";
