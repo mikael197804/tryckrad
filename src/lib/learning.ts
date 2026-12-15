@@ -80,7 +80,6 @@ async function fetchJson(url: string): Promise<unknown> {
         Accept: "application/json",
         "User-Agent": "MikaelsTips/1.0",
       },
-      next: { revalidate: 300 },
     })
   );
   if (!res.ok) throw new Error(`${url} ${res.status}`);

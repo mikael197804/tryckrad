@@ -244,7 +244,15 @@ export function participants(
   };
 }
 
+/** Processminne – ingen Vercel Runtime/Data Cache. */
+const svsMemCache = new Map<string, { at: number; data: unknown }>();
+const SVS_MEM_TTL_MS = 60_000;
+
 async function fetchJson(url: string): Promise<unknown> {
+  const cached = svsMemCache.get(url);
+  if (cached && Date.now() - cached.at < SVS_MEM_TTL_MS) {
+    return cached.data;
+  }
   const res = await fetch(
     url,
     upstreamFetchInit({
@@ -252,13 +260,14 @@ async function fetchJson(url: string): Promise<unknown> {
         Accept: "application/json",
         "User-Agent": "TryckRad/1.0 (analysverktyg)",
       },
-      next: { revalidate: 60 },
     })
   );
   if (!res.ok) {
     throw new Error(`Kunde inte hämta ${url} (${res.status})`);
   }
-  return res.json();
+  const data = await res.json();
+  svsMemCache.set(url, { at: Date.now(), data });
+  return data;
 }
 
 const HISTORY_KEEP_MS = 24 * 60 * 60 * 1000;

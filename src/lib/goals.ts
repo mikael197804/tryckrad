@@ -209,7 +209,6 @@ async function fetchKambiOffers(eventId: string): Promise<KambiBetOffer[]> {
             Origin: "https://www.svenskaspel.se",
             Referer: "https://www.svenskaspel.se/oddset",
           },
-          next: { revalidate: 120 },
         })
       );
       if (res.status === 410 || res.status >= 500) {

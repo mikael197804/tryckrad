@@ -73,7 +73,6 @@ async function fetchLeagueNews(espnLeague: string): Promise<NewsArticle[]> {
       `https://site.api.espn.com/apis/site/v2/sports/soccer/${espnLeague}/news?limit=50`,
       upstreamFetchInit({
         headers: { Accept: "application/json", "User-Agent": "MikaelsTips/1.0" },
-        next: { revalidate: 120 },
       })
     );
     if (!res.ok) return cached?.articles ?? [];

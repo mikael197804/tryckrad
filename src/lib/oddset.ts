@@ -489,7 +489,15 @@ export function nextSwedishPlayDate(now = new Date()): {
   return { isoDate, label };
 }
 
+/** Processminne – ingen Vercel Runtime/Data Cache. */
+const kambiMemCache = new Map<string, { at: number; data: unknown }>();
+const KAMBI_MEM_TTL_MS = 90_000;
+
 async function kambiFetch(path: string, tries = 4): Promise<unknown> {
+  const cached = kambiMemCache.get(path);
+  if (cached && Date.now() - cached.at < KAMBI_MEM_TTL_MS) {
+    return cached.data;
+  }
   let last: unknown;
   for (let i = 0; i < tries; i++) {
     try {
@@ -503,7 +511,6 @@ async function kambiFetch(path: string, tries = 4): Promise<unknown> {
             Origin: "https://www.svenskaspel.se",
             Referer: "https://www.svenskaspel.se/oddset/fotboll",
           },
-          next: { revalidate: 120 },
         })
       );
       if (res.status === 410 || res.status === 429 || res.status >= 500) {
@@ -512,7 +519,9 @@ async function kambiFetch(path: string, tries = 4): Promise<unknown> {
         continue;
       }
       if (!res.ok) throw new Error(`Kambi ${res.status} för ${path}`);
-      return res.json();
+      const data = await res.json();
+      kambiMemCache.set(path, { at: Date.now(), data });
+      return data;
     } catch (e) {
       last = e;
       await new Promise((r) => setTimeout(r, 250 * (i + 1)));
