@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 60;
 
-/** Ice Fishing-status och dygnsanalys – bara när vyn är öppen i appen. */
+/** Ice Fishing-status, dygnsanalys och tidsteorier – bara när vyn är öppen. */
 export async function GET() {
   try {
     const snapshot = await buildIceFishingSnapshot();

@@ -8683,6 +8683,133 @@ function IceFishingView({
             </div>
             <p className="reason">{snap.dayparts.disclaimer}</p>
           </section>
+
+          {snap.timeTheories && (
+            <>
+              <section className="panel">
+                <h2>Dubbel över 100x</h2>
+                <p className="panel-lead">{snap.timeTheories.uniqueDoubleNote}</p>
+                <p className="reason">
+                  Två 100x+ inom 15 min. Underlag{" "}
+                  {snap.timeTheories.sampleRounds} rundor
+                  {snap.timeTheories.sampleDays != null
+                    ? ` · ${String(snap.timeTheories.sampleDays).replace(".", ",")} dygn`
+                    : ""}
+                  .
+                </p>
+                {snap.timeTheories.doubles.length > 0 ? (
+                  <ol className="oddset-cards-list">
+                    {snap.timeTheories.doubles.map((d) => (
+                      <li
+                        key={`${d.first.settledAt}-${d.second.settledAt}`}
+                      >
+                        <span className="oddset-cards-match">
+                          {fmtTime(d.first.settledAt)} · {d.first.clock}{" "}
+                          {iceFishingSectorLabel(d.first.sector)}{" "}
+                          {String(d.first.multiplier).replace(".", ",")}x
+                          {" → "}
+                          {d.second.clock}{" "}
+                          {iceFishingSectorLabel(d.second.sector)}{" "}
+                          {String(d.second.multiplier).replace(".", ",")}x
+                        </span>
+                        <span className="oddset-cards-meta">
+                          {String(d.gapMin).replace(".", ",")} min
+                          {d.sameFish ? " · samma fisk" : ""}
+                          {d.sameMultiplier ? " · samma x" : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="panel-lead">Ingen dubbel i urvalet just nu.</p>
+                )}
+              </section>
+
+              <section className="panel">
+                <h2>Teorier om tiden</h2>
+                <p className="panel-lead">
+                  Olika sätt att läsa klocka, veckodag och månad – och vad
+                  historiken faktiskt visar.
+                </p>
+                <ul className="icefishing-theory-list">
+                  {snap.timeTheories.theories.map((t) => (
+                    <li key={t}>{t}</li>
+                  ))}
+                </ul>
+                {snap.timeTheories.weekdays.length > 0 && (
+                  <>
+                    <h3>Per veckodag</h3>
+                    <div className="icefishing-hour-table-wrap">
+                      <table className="icefishing-hour-table">
+                        <thead>
+                          <tr>
+                            <th>Dag</th>
+                            <th>Fisk</th>
+                            <th>100x</th>
+                            <th>Högsta</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {snap.timeTheories.weekdays.map((d) => (
+                            <tr key={d.key}>
+                              <td>{d.label}</td>
+                              <td>
+                                {d.fishPct != null
+                                  ? `${String(d.fishPct).replace(".", ",")} %`
+                                  : "–"}
+                              </td>
+                              <td>{d.hit100}</td>
+                              <td>
+                                {d.peakMultiplier != null
+                                  ? `${String(d.peakMultiplier).replace(".", ",")}x`
+                                  : "–"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                {snap.timeTheories.months.length > 0 && (
+                  <>
+                    <h3>Per månad</h3>
+                    <div className="icefishing-hour-table-wrap">
+                      <table className="icefishing-hour-table">
+                        <thead>
+                          <tr>
+                            <th>Månad</th>
+                            <th>Fisk</th>
+                            <th>100x</th>
+                            <th>Högsta</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {snap.timeTheories.months.map((d) => (
+                            <tr key={d.key}>
+                              <td>{d.label}</td>
+                              <td>
+                                {d.fishPct != null
+                                  ? `${String(d.fishPct).replace(".", ",")} %`
+                                  : "–"}
+                              </td>
+                              <td>{d.hit100}</td>
+                              <td>
+                                {d.peakMultiplier != null
+                                  ? `${String(d.peakMultiplier).replace(".", ",")}x`
+                                  : "–"}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                <p className="reason">{snap.timeTheories.disclaimer}</p>
+              </section>
+            </>
+          )}
         </>
       )}
     </div>

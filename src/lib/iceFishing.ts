@@ -85,6 +85,44 @@ export type IceFishingDaypartAnalysis = {
   disclaimer: string;
 };
 
+export type IceFishingHitLite = {
+  settledAt: string;
+  sector: string;
+  multiplier: number;
+  clock: string;
+};
+
+export type IceFishingDoubleHit = {
+  first: IceFishingHitLite;
+  second: IceFishingHitLite;
+  gapMin: number;
+  sameFish: boolean;
+  sameMultiplier: boolean;
+};
+
+export type IceFishingBucketStat = {
+  key: string;
+  label: string;
+  rounds: number;
+  fish: number;
+  fishPct: number | null;
+  hit100: number;
+  peakMultiplier: number | null;
+};
+
+export type IceFishingTimeTheories = {
+  sampleRounds: number;
+  sampleFrom: string | null;
+  sampleTo: string | null;
+  sampleDays: number | null;
+  doubles: IceFishingDoubleHit[];
+  uniqueDoubleNote: string;
+  weekdays: IceFishingBucketStat[];
+  months: IceFishingBucketStat[];
+  theories: string[];
+  disclaimer: string;
+};
+
 export type IceFishingSnapshot = {
   generatedAt: string;
   tableId: string;
@@ -102,6 +140,7 @@ export type IceFishingSnapshot = {
     note: string;
   };
   dayparts: IceFishingDaypartAnalysis;
+  timeTheories: IceFishingTimeTheories;
 };
 
 type CasinoScoresEvent = {
@@ -398,6 +437,354 @@ function analyzeDayparts(
   };
 }
 
+const LCD_ROUNDS_URL =
+  "https://livecasinodata.com/api/v1/games/ice-fishing/rounds";
+const CASINODROP_HISTORY_URL =
+  "https://casinodrop.com/tracker/icefishing-history.json";
+const BEST_TIME_URL =
+  "https://livecasinodata.com/games/ice-fishing/best-time";
+const LONG_SAMPLE_MS = 30 * 24 * HOUR_MS;
+const DOUBLE_GAP_MS = 15 * 60 * 1000;
+
+function stockholmParts(iso: string): {
+  hour: number;
+  minute: number;
+  weekday: string;
+  monthKey: string;
+  monthLabel: string;
+  clock: string;
+} {
+  const d = new Date(iso);
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Stockholm",
+    weekday: "long",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(d);
+  const get = (type: string) =>
+    parts.find((p) => p.type === type)?.value || "";
+  const hour = Number(get("hour"));
+  const minute = Number(get("minute"));
+  const monthNum = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Stockholm",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+  return {
+    hour: Number.isFinite(hour) ? hour : 0,
+    minute: Number.isFinite(minute) ? minute : 0,
+    weekday: get("weekday") || "okänd",
+    monthKey: monthNum,
+    monthLabel: `${get("month")} ${get("year")}`.trim(),
+    clock: `${String(Number.isFinite(hour) ? hour : 0).padStart(2, "0")}:${String(
+      Number.isFinite(minute) ? minute : 0
+    ).padStart(2, "0")}`,
+  };
+}
+
+function liteHit(round: IceFishingRound): IceFishingHitLite {
+  return {
+    settledAt: round.settledAt,
+    sector: round.sector,
+    multiplier: round.multiplier,
+    clock: stockholmParts(round.settledAt).clock,
+  };
+}
+
+async function loadCasinoDropRounds(): Promise<IceFishingRound[]> {
+  try {
+    const res = await fetch(CASINODROP_HISTORY_URL, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "MikaelsTips/1.0",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      rounds?: Array<[number, string, number, ...unknown[]]>;
+    };
+    const out: IceFishingRound[] = [];
+    for (const row of json.rounds || []) {
+      const ts = Number(row[0]);
+      const multiplier = Number(row[2]);
+      if (!Number.isFinite(ts) || !Number.isFinite(multiplier)) continue;
+      out.push({
+        id: `cd-${ts}-${row[1]}-${multiplier}`,
+        settledAt: new Date(ts * 1000).toISOString(),
+        sector: String(row[1] || "?"),
+        type: FISH_SECTORS.has(String(row[1])) ? "Bonus" : "EvoLeaf",
+        multiplier,
+        wheelBoost: null,
+        boostMatched: false,
+        paidOut: null,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function loadLcdRounds(now = Date.now()): Promise<IceFishingRound[]> {
+  const cutoff = now - LONG_SAMPLE_MS;
+  const out: IceFishingRound[] = [];
+  let before: string | null = null;
+  for (let page = 0; page < 130; page++) {
+    const url = new URL(LCD_ROUNDS_URL);
+    url.searchParams.set("limit", "500");
+    if (before) url.searchParams.set("before", before);
+    const res = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "MikaelsTips/1.0",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) break;
+    const json = (await res.json()) as {
+      rounds?: Array<{
+        result?: string;
+        multiplier?: number;
+        bonus?: boolean;
+        created_at?: string;
+      }>;
+      next_before?: string | null;
+    };
+    const batch = json.rounds || [];
+    if (!batch.length) break;
+    let oldest = now;
+    for (const row of batch) {
+      const settledAt = row.created_at;
+      const multiplier = Number(row.multiplier);
+      if (!settledAt || !Number.isFinite(multiplier)) continue;
+      const t = Date.parse(settledAt);
+      if (!Number.isFinite(t)) continue;
+      if (t < oldest) oldest = t;
+      if (t >= cutoff) {
+        out.push({
+          id: `lcd-${settledAt}-${row.result}-${multiplier}-${out.length}`,
+          settledAt,
+          sector: String(row.result || "?"),
+          type: row.bonus ? "Bonus" : "EvoLeaf",
+          multiplier,
+          wheelBoost: null,
+          boostMatched: false,
+          paidOut: null,
+        });
+      }
+    }
+    before = json.next_before || null;
+    if (!before || oldest < cutoff) break;
+  }
+  return out.sort(
+    (a, b) => Date.parse(b.settledAt) - Date.parse(a.settledAt)
+  );
+}
+
+async function loadBestTimeNote(): Promise<string | null> {
+  try {
+    const res = await fetch(BEST_TIME_URL, {
+      headers: {
+        Accept: "text/html",
+        "User-Agent": "MikaelsTips/1.0",
+      },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    const rounds = html.match(/Over\s+([\d,]+)\s+Ice Fishing rounds/i);
+    const overall = html.match(/bonus rate was\s+([\d.]+)%/i);
+    const low = html.match(/between\s+([\d.]+)%\s+and\s+([\d.]+)%/i);
+    if (!rounds || !overall || !low) {
+      return "Över 90 dagar ligger fiskandelen nära spelets förväntade nivå varje timme.";
+    }
+    return `90-dagarsteorin: ${rounds[1]} rundor, fiskandel ${overall[1].replace(".", ",")} %, timmarna ${low[1].replace(".", ",")}–${low[2].replace(".", ",")} %. Skillnaden ryms inom slump.`;
+  } catch {
+    return null;
+  }
+}
+
+function findDoubles(rounds: IceFishingRound[]): IceFishingDoubleHit[] {
+  const hits = rounds
+    .filter((r) => r.multiplier >= HIT_X)
+    .sort((a, b) => Date.parse(a.settledAt) - Date.parse(b.settledAt));
+  const out: IceFishingDoubleHit[] = [];
+  for (let i = 1; i < hits.length; i++) {
+    const prev = hits[i - 1]!;
+    const cur = hits[i]!;
+    const gap = Date.parse(cur.settledAt) - Date.parse(prev.settledAt);
+    if (gap <= 0 || gap > DOUBLE_GAP_MS) continue;
+    out.push({
+      first: liteHit(prev),
+      second: liteHit(cur),
+      gapMin: Math.round((gap / 60000) * 10) / 10,
+      sameFish: prev.sector === cur.sector,
+      sameMultiplier: prev.multiplier === cur.multiplier,
+    });
+  }
+  return out.reverse();
+}
+
+function bucketStats(
+  rounds: IceFishingRound[],
+  keyOf: (round: IceFishingRound) => { key: string; label: string }
+): IceFishingBucketStat[] {
+  const map = new Map<
+    string,
+    IceFishingBucketStat & { sumPeak: number }
+  >();
+  for (const round of rounds) {
+    const { key, label } = keyOf(round);
+    const cur = map.get(key) || {
+      key,
+      label,
+      rounds: 0,
+      fish: 0,
+      fishPct: null,
+      hit100: 0,
+      peakMultiplier: null,
+      sumPeak: 0,
+    };
+    cur.rounds += 1;
+    if (FISH_SECTORS.has(round.sector)) cur.fish += 1;
+    if (round.multiplier >= HIT_X) cur.hit100 += 1;
+    cur.peakMultiplier = Math.max(cur.peakMultiplier ?? 0, round.multiplier);
+    map.set(key, cur);
+  }
+  return [...map.values()]
+    .map((b) => ({
+      key: b.key,
+      label: b.label,
+      rounds: b.rounds,
+      fish: b.fish,
+      fishPct:
+        b.rounds === 0 ? null : Math.round((1000 * b.fish) / b.rounds) / 10,
+      hit100: b.hit100,
+      peakMultiplier: b.peakMultiplier,
+    }))
+    .sort((a, b) => a.key.localeCompare(b.key, "sv"));
+}
+
+function mergeExactRounds(
+  primary: IceFishingRound[],
+  extra: IceFishingRound[]
+): IceFishingRound[] {
+  const byKey = new Map<string, IceFishingRound>();
+  for (const round of extra) {
+    const key = `${round.settledAt.slice(0, 16)}:${round.sector}:${round.multiplier}`;
+    byKey.set(key, round);
+  }
+  for (const round of primary) {
+    const key = `${round.settledAt.slice(0, 16)}:${round.sector}:${round.multiplier}`;
+    byKey.set(key, round);
+  }
+  return [...byKey.values()].sort(
+    (a, b) => Date.parse(b.settledAt) - Date.parse(a.settledAt)
+  );
+}
+
+function buildTimeTheories(
+  longRounds: IceFishingRound[],
+  exactRounds: IceFishingRound[],
+  bestTimeNote: string | null
+): IceFishingTimeTheories {
+  const newest = longRounds[0]?.settledAt ?? exactRounds[0]?.settledAt ?? null;
+  const oldest =
+    longRounds[longRounds.length - 1]?.settledAt ??
+    exactRounds[exactRounds.length - 1]?.settledAt ??
+    null;
+  const sampleDays =
+    newest && oldest
+      ? Math.round(
+          ((Date.parse(newest) - Date.parse(oldest)) / (24 * HOUR_MS)) * 10
+        ) / 10
+      : null;
+  const exactDoubles = findDoubles(exactRounds);
+  const longDoubles = findDoubles(longRounds);
+  const exactTwin = exactDoubles.find(
+    (d) =>
+      d.sameFish &&
+      d.sameMultiplier &&
+      d.first.sector === "BigOranges" &&
+      d.first.multiplier === 150
+  );
+  const sameTwinCount = longDoubles.filter(
+    (d) => d.sameFish && d.sameMultiplier
+  ).length;
+  const uniqueDoubleNote = exactTwin
+    ? `${exactTwin.first.clock} och ${exactTwin.second.clock} med två ${iceFishingSectorLabel(exactTwin.first.sector)} ${exactTwin.first.multiplier}x är den tydligaste tvillingträffen i den exakta historiken. Övriga dubbla klockslag har inte upprepats.`
+    : longDoubles.length
+      ? `${longDoubles.length} dubbla 100x inom 15 min senaste ${sampleDays ?? "?"} dygn. ${sameTwinCount} av dem hade samma fisk och samma multiplikator. Klockslagen återkommer sällan.`
+      : "Ingen dubbel 100x inom 15 min i det längre underlaget just nu.";
+
+  const weekdays = bucketStats(longRounds, (round) => {
+    const p = stockholmParts(round.settledAt);
+    return { key: p.weekday, label: p.weekday };
+  });
+  const weekdayOrder = [
+    "måndag",
+    "tisdag",
+    "onsdag",
+    "torsdag",
+    "fredag",
+    "lördag",
+    "söndag",
+  ];
+  weekdays.sort(
+    (a, b) => weekdayOrder.indexOf(a.key) - weekdayOrder.indexOf(b.key)
+  );
+  const months = bucketStats(longRounds, (round) => {
+    const p = stockholmParts(round.settledAt);
+    return { key: p.monthKey, label: p.monthLabel };
+  });
+
+  const fishPcts = weekdays
+    .map((w) => w.fishPct)
+    .filter((n): n is number => n != null);
+  const weekdaySpread =
+    fishPcts.length >= 2
+      ? Math.round((Math.max(...fishPcts) - Math.min(...fishPcts)) * 10) / 10
+      : null;
+  const monthPcts = months
+    .map((m) => m.fishPct)
+    .filter((n): n is number => n != null);
+  const monthSpread =
+    monthPcts.length >= 2
+      ? Math.round((Math.max(...monthPcts) - Math.min(...monthPcts)) * 10) / 10
+      : null;
+
+  const theories = [
+    "Timteorin: i ett kort urval ser vissa klockslag hetare ut. Det skiftar från dag till dag.",
+    bestTimeNote ||
+      "Längre urval: fiskandelen per timme ligger nära samma nivå dygnet runt.",
+    weekdaySpread == null
+      ? "Veckodag: för lite data för att jämföra dagar."
+      : `Veckodag: fiskandelen skiljer ${String(weekdaySpread).replace(".", ",")} procentenheter mellan bästa och sämsta dag i urvalet.`,
+    monthSpread == null
+      ? "Månad: för lite data för att jämföra månader."
+      : `Månad: fiskandelen skiljer ${String(monthSpread).replace(".", ",")} procentenheter mellan månaderna i urvalet.`,
+    "Dubbelteorin: två 100x tätt är ovanligt och klockslagen återkommer sällan. En träff gör inte nästa mer trolig.",
+  ];
+
+  return {
+    sampleRounds: longRounds.length || exactRounds.length,
+    sampleFrom: oldest,
+    sampleTo: newest,
+    sampleDays,
+    doubles: (longDoubles.length ? longDoubles : exactDoubles).slice(0, 20),
+    uniqueDoubleNote,
+    weekdays,
+    months,
+    theories,
+    disclaimer:
+      "Olika tidsteorier beskriver historik. 30-dagarstiderna kan skilja några minuter. Ice Fishing är slump och byter inte odds efter klocka, veckodag eller månad.",
+  };
+}
+
 /** Bygg Ice Fishing-status: senaste timmen, 100x / 8 h och dygnsanalys. */
 export async function buildIceFishingSnapshot(): Promise<IceFishingSnapshot> {
   const now = Date.now();
@@ -439,5 +826,18 @@ export async function buildIceFishingSnapshot(): Promise<IceFishingSnapshot> {
           }.`,
     },
     dayparts: analyzeDayparts(rounds, now),
+    timeTheories: await (async () => {
+      const [dropRounds, lcdRounds, bestTimeNote] = await Promise.all([
+        loadCasinoDropRounds(),
+        loadLcdRounds(now),
+        loadBestTimeNote(),
+      ]);
+      const exactRounds = mergeExactRounds(rounds, dropRounds);
+      return buildTimeTheories(
+        lcdRounds.length ? lcdRounds : exactRounds,
+        exactRounds,
+        bestTimeNote
+      );
+    })(),
   };
 }
