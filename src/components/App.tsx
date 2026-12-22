@@ -61,6 +61,8 @@ import type {
   TvillingDayTip,
   TvillingRaceTip,
 } from "../lib/tvilling";
+import type { IceFishingSnapshot } from "../lib/iceFishing";
+import { iceFishingSectorLabel } from "../lib/iceFishing";
 
 function productHistoryLabel(p: HistoryProduct): string {
   switch (p) {
@@ -1589,12 +1591,19 @@ type ProductKind =
   | "v75"
   | "v64"
   | "tvilling"
+  | "icefishing"
   | "mallar";
 
 const DRAW_PRODUCTS: Array<
   Exclude<
     ProductKind,
-    "oddset" | "hockey9" | "v75" | "v64" | "tvilling" | "mallar"
+    | "oddset"
+    | "hockey9"
+    | "v75"
+    | "v64"
+    | "tvilling"
+    | "icefishing"
+    | "mallar"
   >
 > = [
   "topptipset",
@@ -1653,6 +1662,8 @@ function productLabel(p: ProductKind): string {
       return "V64";
     case "tvilling":
       return "Tvilling";
+    case "icefishing":
+      return "Ice Fishing";
     case "mallar":
       return "Mallar";
   }
@@ -8409,12 +8420,171 @@ function UsersAdminPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
+function fmtIceClock(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Stockholm",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
+function IceFishingView({
+  snap,
+  onRefresh,
+}: {
+  snap: IceFishingSnapshot;
+  onRefresh: () => void;
+}) {
+  const hour = snap.lastHour;
+  const eight = snap.last8h;
+  return (
+    <div className="rise icefishing-view">
+      <section className="panel">
+        <h2>Ice Fishing · Svenska Spel</h2>
+        <p className="panel-lead">
+          Live casino på Svenska Spel (Evolution-bord {snap.tableId}). Status
+          hämtas bara när den här vyn är öppen – ingen bakgrundsuppdatering.
+        </p>
+        <div className="icefishing-actions">
+          <a
+            className="product-btn"
+            href={snap.playUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Öppna Ice Fishing
+          </a>
+          <button type="button" className="product-btn" onClick={onRefresh}>
+            Uppdatera nu
+          </button>
+        </div>
+        {snap.latest ? (
+          <p className="reason">
+            Senaste runda {fmtIceClock(snap.latest.settledAt)} ·{" "}
+            {iceFishingSectorLabel(snap.latest.sector)} ·{" "}
+            {String(snap.latest.multiplier).replace(".", ",")}x
+          </p>
+        ) : (
+          <p className="panel-lead">Ingen avslutad runda hittades just nu.</p>
+        )}
+      </section>
+
+      <section className="panel">
+        <h2>Senaste timmen</h2>
+        <p className="panel-lead">{hour.note}</p>
+        <div className="icefishing-stats">
+          <div>
+            <strong>{hour.rounds}</strong>
+            <span>rundor</span>
+          </div>
+          <div>
+            <strong>{hour.bonuses}</strong>
+            <span>bonus</span>
+          </div>
+          <div>
+            <strong>
+              {hour.peakMultiplier != null
+                ? `${String(hour.peakMultiplier).replace(".", ",")}x`
+                : "–"}
+            </strong>
+            <span>högsta</span>
+          </div>
+          <div>
+            <strong>
+              {hour.bonusPct != null
+                ? `${String(hour.bonusPct).replace(".", ",")} %`
+                : "–"}
+            </strong>
+            <span>bonusandel</span>
+          </div>
+        </div>
+        <ul className="icefishing-split">
+          <li>Löv 1 · {hour.leaf1}</li>
+          <li>Löv 2 · {hour.leaf2}</li>
+          <li>Lil&apos; Blues · {hour.lilBlues}</li>
+          <li>Big Oranges · {hour.bigOranges}</li>
+          <li>Huge Reds · {hour.hugeReds}</li>
+        </ul>
+        {hour.topRounds.length > 0 && (
+          <>
+            <h3>Högsta senaste timmen</h3>
+            <ol className="oddset-cards-list">
+              {hour.topRounds.map((r) => (
+                <li key={`top-${r.id}`}>
+                  <span className="oddset-cards-match">
+                    {fmtIceClock(r.settledAt)} · {iceFishingSectorLabel(r.sector)}
+                  </span>
+                  <span className="oddset-cards-meta">
+                    {String(r.multiplier).replace(".", ",")}x
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+        {hour.recentRounds.length > 0 && (
+          <>
+            <h3>Senaste rundorna</h3>
+            <ol className="oddset-cards-list">
+              {hour.recentRounds.map((r) => (
+                <li key={`rec-${r.id}`}>
+                  <span className="oddset-cards-match">
+                    {fmtIceClock(r.settledAt)} · {iceFishingSectorLabel(r.sector)}
+                  </span>
+                  <span className="oddset-cards-meta">
+                    {String(r.multiplier).replace(".", ",")}x
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </section>
+
+      <section
+        className={`panel icefishing-hit ${eight.hit100 ? "yes" : "no"}`}
+      >
+        <h2>Minst 100x senaste 8 timmarna</h2>
+        <p className="icefishing-hit-answer">
+          {eight.hit100 ? "Ja" : "Nej"}
+        </p>
+        <p className="panel-lead">{eight.note}</p>
+        <p className="reason">
+          {eight.rounds} rundor i fönstret
+          {eight.peakMultiplier != null
+            ? ` · högsta ${String(eight.peakMultiplier).replace(".", ",")}x`
+            : ""}
+        </p>
+        {eight.hits.length > 0 && (
+          <ol className="oddset-cards-list">
+            {eight.hits.map((r) => (
+              <li key={`hit-${r.id}`}>
+                <span className="oddset-cards-match">
+                  {fmtTime(r.settledAt)} · {iceFishingSectorLabel(r.sector)}
+                </span>
+                <span className="oddset-cards-meta">
+                  {String(r.multiplier).replace(".", ",")}x
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export default function App() {
   const [product, setProduct] = useState<ProductKind>("topptipset");
   const [data, setData] = useState<ApiResponse | null>(null);
   const [oddset, setOddset] = useState<OddsetDayTip | null>(null);
   const [v75, setV75] = useState<V75DayTip | null>(null);
   const [tvilling, setTvilling] = useState<TvillingDayTip | null>(null);
+  const [iceFishing, setIceFishing] = useState<IceFishingSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -8444,26 +8614,37 @@ export default function App() {
       setData(null);
       setV75(null);
       setTvilling(null);
+      setIceFishing(null);
     } else if (next === "v75" || next === "v64") {
       setV75(null);
       setData(null);
       setOddset(null);
       setTvilling(null);
+      setIceFishing(null);
     } else if (next === "tvilling") {
       setTvilling(null);
       setData(null);
       setOddset(null);
       setV75(null);
+      setIceFishing(null);
+    } else if (next === "icefishing") {
+      setIceFishing(null);
+      setData(null);
+      setOddset(null);
+      setV75(null);
+      setTvilling(null);
     } else if (next === "mallar") {
       setData(null);
       setOddset(null);
       setV75(null);
       setTvilling(null);
+      setIceFishing(null);
     } else {
       setData(null);
       setOddset(null);
       setV75(null);
       setTvilling(null);
+      setIceFishing(null);
     }
     setSelectedDraw(null);
     setSelectedSystem(defaultSystemIndex(next));
@@ -8543,6 +8724,17 @@ export default function App() {
         if (forProduct === "mallar") {
           // Hub-sida – ingen API-hämtning
           if (!isCurrent()) return;
+        } else if (forProduct === "icefishing") {
+          // Bara när Ice Fishing-vyn är öppen – ingen bakgrundspoll
+          const res = await fetch("/api/ice-fishing", { cache: "no-store" });
+          if (!isCurrent()) return;
+          const json = (await res.json()) as IceFishingSnapshot & {
+            error?: string;
+          };
+          if (!isCurrent()) return;
+          if (!res.ok)
+            throw new Error(json.error || "Kunde inte hämta Ice Fishing");
+          setIceFishing(json);
         } else if (forProduct === "v75" || forProduct === "v64") {
           const label = forProduct === "v64" ? "V64" : "V75";
           const res = await fetch(`/api/${forProduct}`, {
@@ -8976,6 +9168,7 @@ export default function App() {
     (product === "v75" || product === "v64") &&
     (!v75.product || v75.product === (product === "v64" ? "V64" : "V75"));
   const tvillingMatches = !!tvilling && product === "tvilling";
+  const iceFishingMatches = !!iceFishing && product === "icefishing";
   const drawsMatch = !!data && data.product === product;
   const contentPending =
     product !== "mallar" &&
@@ -8984,11 +9177,13 @@ export default function App() {
       ((product === "oddset" || product === "hockey9") && !oddset) ||
       ((product === "v75" || product === "v64") && !v75Matches) ||
       (product === "tvilling" && !tvillingMatches) ||
+      (product === "icefishing" && !iceFishingMatches) ||
       (product !== "oddset" &&
         product !== "hockey9" &&
         product !== "v75" &&
         product !== "v64" &&
         product !== "tvilling" &&
+        product !== "icefishing" &&
         !drawsMatch));
 
   useEffect(() => {
@@ -9030,6 +9225,7 @@ export default function App() {
               product === "v75" ||
               product === "v64" ||
               product === "tvilling" ||
+              product === "icefishing" ||
               product === "mallar"
             }
             title="Hoppa till 1X2-tips från analys"
@@ -9096,6 +9292,15 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`product-btn ${product === "icefishing" ? "active" : ""}`}
+            onClick={() => switchProduct("icefishing")}
+            title="Ice Fishing · Svenska Spel Live Casino"
+          >
+            <span className="btn-label-full">Ice Fishing</span>
+            <span className="btn-label-short">Ice</span>
+          </button>
+          <button
+            type="button"
             className={`product-btn mallar-launch ${
               product === "mallar" ? "active" : ""
             }`}
@@ -9149,14 +9354,19 @@ export default function App() {
           <h1 className="brand-mark">
             Mikael’s <span>tips</span>
           </h1>
-          {product !== "oddset" && (
+          {product === "icefishing" ? (
+            <p className="brand-tag">
+              Ice Fishing från Svenska Spel Live Casino. Senaste timmen och
+              100x senaste 8 h hämtas bara när du öppnar den här vyn.
+            </p>
+          ) : product !== "oddset" ? (
             <p className="brand-tag">
               Tips uppdateras när du öppnar appen (PP/Topp golv 2 000 kr, övriga
               3 000 kr). Tryck på Gamla resultat för rätt/fel – syns 8 h efter
               start/klart. Powerplay/Topptipset lär av missar. Stryk/Mål:
               lagnyheter ca 15 min före avspark.
             </p>
-          )}
+          ) : null}
         </div>
         <div className="meta-chip">
           {authUser && (
@@ -9173,10 +9383,14 @@ export default function App() {
                     v75.product || (product === "v64" ? "V64" : "V75")
                   } ${v75.playDate}`
                 : `Hämtar ${product === "v64" ? "V64" : "V75"}…`
-              : product === "tvilling"
+                : product === "tvilling"
                 ? tvilling
                   ? `Uppdaterad ${fmtTime(tvilling.generatedAt)} · Tvilling ${tvilling.playDate}`
                   : "Hämtar Tvilling…"
+                : product === "icefishing"
+                  ? iceFishing
+                    ? `Uppdaterad ${fmtTime(iceFishing.generatedAt)} · Ice Fishing`
+                    : "Hämtar Ice Fishing…"
                 : product === "oddset" || product === "hockey9"
                   ? oddset
                     ? `Uppdaterad ${fmtTime(oddset.generatedAt)} · ${
@@ -9227,6 +9441,8 @@ export default function App() {
               } från ATG och jämför tips/odds…`
             : product === "tvilling"
               ? "Hämtar Tvilling från ATG…"
+              : product === "icefishing"
+                ? "Hämtar Ice Fishing från Svenska Spel…"
               : product === "oddset"
                 ? "Analyserar öppna Oddset-matcher…"
                 : product === "hockey9"
@@ -9237,6 +9453,13 @@ export default function App() {
       {error && <div className="status-banner error">{error}</div>}
 
       {product === "mallar" && <MallarHubView />}
+
+      {!contentPending && !error && product === "icefishing" && iceFishing && (
+        <IceFishingView
+          snap={iceFishing}
+          onRefresh={() => void loadProduct({ silent: true, resetSelection: false })}
+        />
+      )}
 
       {!contentPending && !error && product === "oddset" && oddset && (
         <OddsetView tip={oddset} />
@@ -9266,6 +9489,7 @@ export default function App() {
         product !== "v75" &&
         product !== "v64" &&
         product !== "tvilling" &&
+        product !== "icefishing" &&
         product !== "mallar" && (
         <>
           <nav className="draw-tabs" aria-label="Speltillfällen">
