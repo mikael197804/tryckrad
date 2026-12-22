@@ -9680,7 +9680,7 @@ export default function App() {
             : product === "tvilling"
               ? "Hämtar Tvilling från ATG…"
               : product === "icefishing"
-                ? "Hämtar Ice Fishing från Svenska Spel…"
+                ? "Hämtar Ice Fishing-resultat…"
               : product === "oddset"
                 ? "Analyserar öppna Oddset-matcher…"
                 : product === "hockey9"

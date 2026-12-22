@@ -437,13 +437,10 @@ function analyzeDayparts(
   };
 }
 
-const LCD_ROUNDS_URL =
-  "https://livecasinodata.com/api/v1/games/ice-fishing/rounds";
 const CASINODROP_HISTORY_URL =
   "https://casinodrop.com/tracker/icefishing-history.json";
 const BEST_TIME_URL =
   "https://livecasinodata.com/games/ice-fishing/best-time";
-const LONG_SAMPLE_MS = 30 * 24 * HOUR_MS;
 const DOUBLE_GAP_MS = 15 * 60 * 1000;
 
 function stockholmParts(iso: string): {
@@ -513,7 +510,7 @@ async function loadCasinoDropRounds(): Promise<IceFishingRound[]> {
       const multiplier = Number(row[2]);
       if (!Number.isFinite(ts) || !Number.isFinite(multiplier)) continue;
       out.push({
-        id: `cd-${ts}-${row[1]}-${multiplier}`,
+        id: `cd-${ts}-${row[1]}-${multiplier}-${out.length}`,
         settledAt: new Date(ts * 1000).toISOString(),
         sector: String(row[1] || "?"),
         type: FISH_SECTORS.has(String(row[1])) ? "Bonus" : "EvoLeaf",
@@ -527,62 +524,6 @@ async function loadCasinoDropRounds(): Promise<IceFishingRound[]> {
   } catch {
     return [];
   }
-}
-
-async function loadLcdRounds(now = Date.now()): Promise<IceFishingRound[]> {
-  const cutoff = now - LONG_SAMPLE_MS;
-  const out: IceFishingRound[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < 130; page++) {
-    const url = new URL(LCD_ROUNDS_URL);
-    url.searchParams.set("limit", "500");
-    if (before) url.searchParams.set("before", before);
-    const res = await fetch(url, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "MikaelsTips/1.0",
-      },
-      cache: "no-store",
-    });
-    if (!res.ok) break;
-    const json = (await res.json()) as {
-      rounds?: Array<{
-        result?: string;
-        multiplier?: number;
-        bonus?: boolean;
-        created_at?: string;
-      }>;
-      next_before?: string | null;
-    };
-    const batch = json.rounds || [];
-    if (!batch.length) break;
-    let oldest = now;
-    for (const row of batch) {
-      const settledAt = row.created_at;
-      const multiplier = Number(row.multiplier);
-      if (!settledAt || !Number.isFinite(multiplier)) continue;
-      const t = Date.parse(settledAt);
-      if (!Number.isFinite(t)) continue;
-      if (t < oldest) oldest = t;
-      if (t >= cutoff) {
-        out.push({
-          id: `lcd-${settledAt}-${row.result}-${multiplier}-${out.length}`,
-          settledAt,
-          sector: String(row.result || "?"),
-          type: row.bonus ? "Bonus" : "EvoLeaf",
-          multiplier,
-          wheelBoost: null,
-          boostMatched: false,
-          paidOut: null,
-        });
-      }
-    }
-    before = json.next_before || null;
-    if (!before || oldest < cutoff) break;
-  }
-  return out.sort(
-    (a, b) => Date.parse(b.settledAt) - Date.parse(a.settledAt)
-  );
 }
 
 async function loadBestTimeNote(): Promise<string | null> {
@@ -669,20 +610,44 @@ function bucketStats(
     .sort((a, b) => a.key.localeCompare(b.key, "sv"));
 }
 
+const MERGE_WINDOW_MS = 5_000;
+
 function mergeExactRounds(
   primary: IceFishingRound[],
   extra: IceFishingRound[]
 ): IceFishingRound[] {
-  const byKey = new Map<string, IceFishingRound>();
-  for (const round of extra) {
-    const key = `${round.settledAt.slice(0, 16)}:${round.sector}:${round.multiplier}`;
-    byKey.set(key, round);
-  }
+  const extras = [...extra].sort(
+    (a, b) => Date.parse(a.settledAt) - Date.parse(b.settledAt)
+  );
+  const byOutcome = new Map<string, number[]>();
+  extras.forEach((round, index) => {
+    const key = `${round.sector}:${round.multiplier}`;
+    const list = byOutcome.get(key) || [];
+    list.push(index);
+    byOutcome.set(key, list);
+  });
+  const used = new Set<number>();
+  const out: IceFishingRound[] = [];
   for (const round of primary) {
-    const key = `${round.settledAt.slice(0, 16)}:${round.sector}:${round.multiplier}`;
-    byKey.set(key, round);
+    const t = Date.parse(round.settledAt);
+    const candidates = byOutcome.get(`${round.sector}:${round.multiplier}`) || [];
+    let best = -1;
+    let bestDt = MERGE_WINDOW_MS + 1;
+    for (const index of candidates) {
+      if (used.has(index)) continue;
+      const dt = Math.abs(Date.parse(extras[index]!.settledAt) - t);
+      if (dt < bestDt) {
+        bestDt = dt;
+        best = index;
+      }
+    }
+    if (best >= 0 && bestDt <= MERGE_WINDOW_MS) used.add(best);
+    out.push(round);
   }
-  return [...byKey.values()].sort(
+  extras.forEach((round, index) => {
+    if (!used.has(index)) out.push(round);
+  });
+  return out.sort(
     (a, b) => Date.parse(b.settledAt) - Date.parse(a.settledAt)
   );
 }
@@ -781,14 +746,25 @@ function buildTimeTheories(
     months,
     theories,
     disclaimer:
-      "Olika tidsteorier beskriver historik. 30-dagarstiderna kan skilja några minuter. Ice Fishing är slump och byter inte odds efter klocka, veckodag eller månad.",
+      "Olika tidsteorier beskriver historik. Ice Fishing är slump och byter inte odds efter klocka, veckodag eller månad.",
   };
 }
 
 /** Bygg Ice Fishing-status: senaste timmen, 100x / 8 h och dygnsanalys. */
 export async function buildIceFishingSnapshot(): Promise<IceFishingSnapshot> {
   const now = Date.now();
-  const rounds = await loadHistoryRounds();
+  const [scoreRounds, dropRounds, bestTimeNote] = await Promise.all([
+    loadHistoryRounds().catch(() => [] as IceFishingRound[]),
+    loadCasinoDropRounds(),
+    loadBestTimeNote(),
+  ]);
+  const rounds = scoreRounds.length
+    ? scoreRounds
+    : dropRounds;
+  if (!rounds.length) {
+    throw new Error("Kunde inte hämta Ice Fishing-resultat");
+  }
+  const exactRounds = mergeExactRounds(scoreRounds, dropRounds);
   const hourCutoff = now - HOUR_MS;
   const eightCutoff = now - EIGHT_HOURS_MS;
   const lastHourRounds = rounds.filter(
@@ -825,19 +801,11 @@ export async function buildIceFishingSnapshot(): Promise<IceFishingSnapshot> {
               : ""
           }.`,
     },
-    dayparts: analyzeDayparts(rounds, now),
-    timeTheories: await (async () => {
-      const [dropRounds, lcdRounds, bestTimeNote] = await Promise.all([
-        loadCasinoDropRounds(),
-        loadLcdRounds(now),
-        loadBestTimeNote(),
-      ]);
-      const exactRounds = mergeExactRounds(rounds, dropRounds);
-      return buildTimeTheories(
-        lcdRounds.length ? lcdRounds : exactRounds,
-        exactRounds,
-        bestTimeNote
-      );
-    })(),
+    dayparts: analyzeDayparts(exactRounds.length ? exactRounds : rounds, now),
+    timeTheories: buildTimeTheories(
+      exactRounds.length ? exactRounds : rounds,
+      exactRounds.length ? exactRounds : rounds,
+      bestTimeNote
+    ),
   };
 }
