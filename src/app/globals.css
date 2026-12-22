@@ -3391,6 +3391,33 @@ button.mark.mark-btn.facit-mark.filled.ft {
   color: var(--danger);
 }
 
+.icefishing-hour-table-wrap {
+  overflow-x: auto;
+  margin: 0.85rem 0 0.75rem;
+}
+
+.icefishing-hour-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.icefishing-hour-table th,
+.icefishing-hour-table td {
+  text-align: left;
+  padding: 0.38rem 0.45rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.icefishing-hour-table th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.icefishing-hour-table tr.icefishing-hour-hot td {
+  color: var(--accent-2);
+}
+
 @media (max-width: 720px) {
   .icefishing-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

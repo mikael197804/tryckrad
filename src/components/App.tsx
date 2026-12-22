@@ -8574,6 +8574,117 @@ function IceFishingView({
           </ol>
         )}
       </section>
+
+      {snap.dayparts && (
+        <>
+          <section className="panel">
+            <h2>När fiskarna kommer</h2>
+            <p className="panel-lead">{snap.dayparts.fishNote}</p>
+            <p className="reason">
+              Underlag: {snap.dayparts.sampleRounds} rundor
+              {snap.dayparts.sampleDays != null
+                ? ` · ${String(snap.dayparts.sampleDays).replace(".", ",")} dygn`
+                : ""}
+              {snap.dayparts.currentHour?.fishPct != null
+                ? ` · nuvarande timme ${snap.dayparts.currentHour.label}: ${String(snap.dayparts.currentHour.fishPct).replace(".", ",")} % fisk`
+                : ""}
+            </p>
+            {snap.dayparts.bestFishHours.length > 0 && (
+              <ol className="oddset-cards-list">
+                {snap.dayparts.bestFishHours.map((h, i) => (
+                  <li key={`fish-${h.hour}`}>
+                    <span className="oddset-cards-match">
+                      {i + 1}. {h.label}
+                    </span>
+                    <span className="oddset-cards-meta">
+                      {h.fishPct != null
+                        ? `${String(h.fishPct).replace(".", ",")} %`
+                        : "–"}{" "}
+                      · {h.fish}/{h.rounds} fisk
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>När största utdelningen sker</h2>
+            <p className="panel-lead">{snap.dayparts.payoutNote}</p>
+            {snap.dayparts.bestPayoutHours.length > 0 && (
+              <ol className="oddset-cards-list">
+                {snap.dayparts.bestPayoutHours.map((h, i) => (
+                  <li key={`pay-${h.hour}`}>
+                    <span className="oddset-cards-match">
+                      {i + 1}. {h.label}
+                    </span>
+                    <span className="oddset-cards-meta">
+                      högsta{" "}
+                      {h.peakMultiplier != null
+                        ? `${String(h.peakMultiplier).replace(".", ",")}x`
+                        : "–"}
+                      {h.hit100 ? ` · ${h.hit100}×100x` : ""}
+                      {h.avgMultiplier != null
+                        ? ` · snitt ${String(h.avgMultiplier).replace(".", ",")}x`
+                        : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+            <div className="icefishing-hour-table-wrap">
+              <table className="icefishing-hour-table">
+                <thead>
+                  <tr>
+                    <th>Tid</th>
+                    <th>Fisk</th>
+                    <th>Snitt</th>
+                    <th>Högsta</th>
+                    <th>100x</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snap.dayparts.hours.map((h) => {
+                    const fishTop = snap.dayparts.bestFishHours.some(
+                      (x) => x.hour === h.hour
+                    );
+                    const payTop = snap.dayparts.bestPayoutHours.some(
+                      (x) => x.hour === h.hour
+                    );
+                    return (
+                      <tr
+                        key={`hr-${h.hour}`}
+                        className={
+                          fishTop || payTop ? "icefishing-hour-hot" : undefined
+                        }
+                      >
+                        <td>{h.label}</td>
+                        <td>
+                          {h.fishPct != null
+                            ? `${String(h.fishPct).replace(".", ",")} %`
+                            : "–"}
+                        </td>
+                        <td>
+                          {h.avgMultiplier != null
+                            ? `${String(h.avgMultiplier).replace(".", ",")}x`
+                            : "–"}
+                        </td>
+                        <td>
+                          {h.peakMultiplier != null
+                            ? `${String(h.peakMultiplier).replace(".", ",")}x`
+                            : "–"}
+                        </td>
+                        <td>{h.hit100}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="reason">{snap.dayparts.disclaimer}</p>
+          </section>
+        </>
+      )}
     </div>
   );
 }
