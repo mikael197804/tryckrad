@@ -9360,9 +9360,8 @@ export default function App() {
 
   const openHistory = useCallback(() => {
     setShowHistory(true);
-    setHistoryLoading(true);
-    // Värm PP/Topp + settla Oddset (färdigspelade via Flashscore)
-    // innan resultatbiblioteket byggs.
+    // Visa sparade resultat direkt. Settling och övriga spel får fylla på efteråt.
+    void loadHistory();
     void (async () => {
       try {
         const tippedAt = new Date().toISOString();
@@ -9680,6 +9679,7 @@ export default function App() {
               <span className="btn-label-short">Ut</span>
             </button>
           )}
+          <BackgroundMusic />
         </div>
       </div>
 
@@ -10665,7 +10665,6 @@ export default function App() {
           )}
         </>
       )}
-      <BackgroundMusic />
     </div>
   );
 }
