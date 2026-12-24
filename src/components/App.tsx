@@ -14,6 +14,8 @@ import type {
   OddsetDayTip,
   OddsetLesson,
   OddsetMatchAssessment,
+  OddsetMixedLeg,
+  OddsetMixedSystem,
   OddsetTrackedTip,
 } from "../lib/oddset";
 import type {
@@ -7086,6 +7088,85 @@ function OddsetMatchSearch({
   );
 }
 
+function oddsetMixedBandLabel(band: OddsetMixedLeg["band"]): string {
+  if (band === "safe") return "Säker";
+  if (band === "medium") return "Hyfsat säker";
+  return "Högt odds · imorgon";
+}
+
+function OddsetMixedSystemPanel({ system }: { system: OddsetMixedSystem }) {
+  const groups: Array<{ title: string; legs: OddsetMixedLeg[] }> = [
+    { title: `Idag · ${system.todayLabel}`, legs: system.todayLegs },
+    { title: `Imorgon · ${system.tomorrowLabel}`, legs: system.tomorrowLegs },
+  ];
+  return (
+    <section className="panel panel-systems oddset-mixed-system">
+      <h2>Oddset-system · säker bas + högre odds imorgon</h2>
+      <p className="panel-lead">{system.note}</p>
+      <div className="oddset-mixed-summary">
+        <div>
+          <strong>{system.legs.length}</strong>
+          <span>spel</span>
+        </div>
+        <div>
+          <strong>{system.safeCount}</strong>
+          <span>säkra 1,30–2,50</span>
+        </div>
+        <div>
+          <strong>
+            {system.combinedOdds != null
+              ? fmtOdds(system.combinedOdds)
+              : "–"}
+          </strong>
+          <span>kombiodds</span>
+        </div>
+        <div>
+          <strong>
+            {system.examplePayoutKr != null
+              ? `${system.examplePayoutKr.toLocaleString("sv-SE")} kr`
+              : "–"}
+          </strong>
+          <span>vid {system.exampleStakeKr} kr</span>
+        </div>
+      </div>
+      {system.legs.length === 0 ? (
+        <p className="panel-lead">Inga öppna spel som passar systemet just nu.</p>
+      ) : (
+        groups.map((group) =>
+          group.legs.length === 0 ? null : (
+            <div key={group.title} className="oddset-mixed-day">
+              <h3>{group.title}</h3>
+              <ol className="oddset-cards-list">
+                {group.legs.map((leg) => (
+                  <li key={`${leg.eventId}-${leg.marketLabel}`}>
+                    <span className="oddset-cards-match">
+                      {fmtTime(leg.kickoff)} · {leg.home} – {leg.away}
+                      <span className="oddset-mixed-market">
+                        {leg.marketLabel}
+                      </span>
+                    </span>
+                    <span className="oddset-cards-meta">
+                      <span className={`oddset-mixed-band ${leg.band}`}>
+                        {oddsetMixedBandLabel(leg.band)}
+                      </span>
+                      {fmtOdds(leg.odds)} · ca{" "}
+                      {String(leg.probabilityPct).replace(".", ",")} %
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )
+        )
+      )}
+      <p className="reason">
+        En match används en gång. Höga odds 6,00–10,00 tas bara från
+        morgondagens matcher.
+      </p>
+    </section>
+  );
+}
+
 function OddsetView({ tip }: { tip: OddsetDayTip }) {
   const picksPerDay = tip.picksPerDay ?? 5;
   const picksCards = tip.picksCards ?? 5;
@@ -7212,6 +7293,7 @@ function OddsetView({ tip }: { tip: OddsetDayTip }) {
 
   return (
     <div className="rise">
+      {tip.mixedSystem ? <OddsetMixedSystemPanel system={tip.mixedSystem} /> : null}
       <section className="panel panel-systems oddset-cards-top">
         <h2>Kort &amp; hörnor · snabblista</h2>
         <p className="panel-lead">

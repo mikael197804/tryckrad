@@ -62,6 +62,10 @@ import {
 } from "./poolx";
 import { OPEN_TIP_LEAD_MS } from "./refresh";
 import {
+  buildOddsetMixedSystem,
+  type OddsetMixedSystem,
+} from "./oddsetMixedSystem";
+import {
   profileOddsBands,
   resolveFootballProfile,
   resolveHockeyProfile,
@@ -71,6 +75,11 @@ import { buildTableContext, loadLeagueTables } from "./context";
 import type { ExpertSpikeTip, MatchAnalysis, TeamInfo } from "./types";
 
 export type { OddsetTrackedTip } from "./oddsetHistory";
+export type {
+  OddsetMixedBand,
+  OddsetMixedLeg,
+  OddsetMixedSystem,
+} from "./oddsetMixedSystem";
 export type { OddsetLearningMemory, OddsetLesson } from "./oddsetLearning";
 export type { EqualizerAssessment } from "./equalizerPressure";
 export type { HockeyAnalysisAlerts } from "./oddsetHockey";
@@ -327,6 +336,11 @@ export type OddsetDayTip = {
   expertTips?: ExpertSpikeTip[];
   /** Korta sammanfattningar från öppna tippsajter. */
   expertTipAlerts?: string[];
+  /**
+   * Blandat system: minst 3 säkra odds 1,30–2,50, hyfsat säkra 3–10,
+   * och de högsta oddsen på morgondagen.
+   */
+  mixedSystem?: OddsetMixedSystem;
   rules: string[];
   disclaimer: string;
   /** Efteranalys + aspekter till nästa tips (uppdateras automatiskt). */
@@ -3878,6 +3892,25 @@ export async function buildOddsetDayTip(opts?: {
     hockeyPickEstimate = hockeyPick.estimate;
   }
   const hockeyAlerts = hockeyPp.alerts || emptyHockeyAlerts();
+  const mixedSystem = buildOddsetMixedSystem({
+    todayIso: today.isoDate,
+    tomorrowIso: tomorrow.isoDate,
+    todayLabel: today.label,
+    tomorrowLabel: tomorrow.label,
+    candidates: [
+      ...candidates,
+      ...candidates1x2,
+      ...candidatesRedCard,
+      ...candidatesYellowCards,
+      ...candidatesCorners,
+      ...candidatesFhGoals,
+      ...candidatesFhRedCard,
+      ...candidatesFhYellowCards,
+      ...candidatesFhCorners,
+      ...candidatesHockey1x2,
+    ],
+    assessments: matchAssessments,
+  });
 
   await rememberOddsetTips([
     ...selected,
@@ -3959,6 +3992,7 @@ export async function buildOddsetDayTip(opts?: {
     hockey9Bundle: usedOfficialCoupon ? hockey9Bundle : null,
     expertTips: footballExpertTips,
     expertTipAlerts: footballExpertAlerts,
+    mixedSystem,
     learning: {
       updatedAt: learningAfter.updatedAt,
       summary: learningAfter.lastSummary,
@@ -3966,6 +4000,7 @@ export async function buildOddsetDayTip(opts?: {
       lessons: learningAfter.lessons.slice(0, 12),
     },
     rules: [
+      "Blandat system: minst 3 säkra spel på odds 1,30–2,50, övriga hyfsat säkra på 3–10. Odds 6–10 läggs bara på morgondagen.",
       `${PICKS_PER_DAY} Över 1,5 + ${PICKS_PER_DAY} fotboll-1X2 + ${PICKS_CARDS} rött/gula/hörnor + ${PICKS_FIRST_HALF} tips per 1:a halvlek-marknad (mål/rött/gula/hörnor) + ${PICKS_HOCKEY_1X2} Hockey · 1X2.`,
       `Fönster fotboll: ${windowNote}.`,
       `Fönster ishockey: ${hockeyWindowNote}.`,

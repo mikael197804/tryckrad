@@ -1587,6 +1587,69 @@ a.product-btn:hover {
   }
 }
 
+.oddset-mixed-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin: 0.75rem 0 0.35rem;
+}
+
+.oddset-mixed-summary div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.oddset-mixed-summary strong {
+  font-size: 1.15rem;
+}
+
+.oddset-mixed-summary span {
+  font-size: 0.82rem;
+  opacity: 0.78;
+}
+
+.oddset-mixed-day {
+  margin-top: 0.85rem;
+}
+
+.oddset-mixed-day h3 {
+  margin: 0 0 0.35rem;
+  font-size: 0.98rem;
+}
+
+.oddset-mixed-market {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.84rem;
+  opacity: 0.82;
+}
+
+.oddset-mixed-band {
+  display: inline-block;
+  margin-right: 0.4rem;
+  font-size: 0.78rem;
+  letter-spacing: 0.01em;
+}
+
+.oddset-mixed-band.safe {
+  color: #8ee0a8;
+}
+
+.oddset-mixed-band.medium {
+  color: #e6d38a;
+}
+
+.oddset-mixed-band.high {
+  color: #f0b45c;
+}
+
+@media (max-width: 720px) {
+  .oddset-mixed-summary {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .oddset-cards-top .oddset-cards-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
