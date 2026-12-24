@@ -6374,18 +6374,9 @@ function OddsetMatchSearch({
         assessment: null,
       });
     }
-    const openIds = new Set((tip.openMatches || []).map((o) => o.eventId));
-    const assessedIds = new Set(
-      (tip.matchAssessments || []).map((a) => a.eventId)
-    );
     const now = Date.now();
     return [...byEvent.values()]
-      .filter(
-        (m) =>
-          openIds.has(m.eventId) ||
-          assessedIds.has(m.eventId) ||
-          Date.parse(m.kickoff) > now
-      )
+      .filter((m) => Date.parse(m.kickoff) > now)
       .sort(
         (a, b) =>
           Date.parse(a.kickoff) - Date.parse(b.kickoff) ||
@@ -6598,7 +6589,7 @@ function OddsetMatchSearch({
             }}
             autoComplete="off"
           />
-          {query.trim() ? (
+          {query.trim().length >= 2 ? (
           <ul className="oddset-search-results" role="listbox">
             {liveLoading && deferredQuery.length >= 2 ? (
               <li className="oddset-search-empty">Söker Oddset…</li>
