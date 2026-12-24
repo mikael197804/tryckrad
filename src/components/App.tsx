@@ -6374,21 +6374,27 @@ function OddsetMatchSearch({
         assessment: null,
       });
     }
-    return [...byEvent.values()].sort(
-      (a, b) =>
-        Date.parse(a.kickoff) - Date.parse(b.kickoff) ||
-        a.home.localeCompare(b.home, "sv")
+    const openIds = new Set((tip.openMatches || []).map((o) => o.eventId));
+    const assessedIds = new Set(
+      (tip.matchAssessments || []).map((a) => a.eventId)
     );
+    const now = Date.now();
+    return [...byEvent.values()]
+      .filter(
+        (m) =>
+          openIds.has(m.eventId) ||
+          assessedIds.has(m.eventId) ||
+          Date.parse(m.kickoff) > now
+      )
+      .sort(
+        (a, b) =>
+          Date.parse(a.kickoff) - Date.parse(b.kickoff) ||
+          a.home.localeCompare(b.home, "sv")
+      );
   }, [tip.matchAssessments, tip.openMatches, tipCandidates, liveAssessments]);
 
   const filtered = useMemo(() => {
-    if (!tipMatches.length) return [];
-    if (!deferredQuery) {
-      // Utan sök: visa tippade + bedömda först (inte hela katalogen)
-      return tipMatches
-        .filter((m) => m.tips.length > 0 || m.assessment)
-        .slice(0, 40);
-    }
+    if (!tipMatches.length || !deferredQuery) return [];
     const tokens = deferredQuery.split(/\s+/).filter(Boolean);
     return tipMatches.filter((m) => {
       const markets = m.tips
@@ -6592,6 +6598,7 @@ function OddsetMatchSearch({
             }}
             autoComplete="off"
           />
+          {query.trim() ? (
           <ul className="oddset-search-results" role="listbox">
             {liveLoading && deferredQuery.length >= 2 ? (
               <li className="oddset-search-empty">Söker Oddset…</li>
@@ -6601,7 +6608,7 @@ function OddsetMatchSearch({
                 {deferredQuery.length >= 2
                   ? liveNote ||
                     "Ingen öppet Oddset-match hittades – prova annat lagnamn."
-                  : "Skriv ett lagnamn för att söka (t.ex. Fiorentina)."}
+                  : "Skriv minst två tecken för att söka (t.ex. Fiorentina)."}
               </li>
             ) : (
               filtered.map((m) => {
@@ -6643,6 +6650,7 @@ function OddsetMatchSearch({
               })
             )}
           </ul>
+          ) : null}
         </div>
       </div>
 
@@ -9509,6 +9517,25 @@ export default function App() {
   useEffect(() => {
     setSelectedSystem(defaultSystemIndex(product));
   }, [selectedDraw, product]);
+
+  useEffect(() => {
+    const menu = document.querySelector(".top-menu-fixed");
+    if (!(menu instanceof HTMLElement)) return;
+    const apply = () => {
+      document.documentElement.style.setProperty(
+        "--top-menu-height",
+        `${Math.ceil(menu.getBoundingClientRect().height)}px`
+      );
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(menu);
+    window.addEventListener("resize", apply);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", apply);
+    };
+  }, [product, authUser]);
 
   const scrollToAnalysisTips = () => {
     const el = document.getElementById("analysis-tips");
